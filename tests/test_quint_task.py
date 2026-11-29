@@ -108,6 +108,8 @@ class QuintCiPathsTest(unittest.TestCase):
             "tests/quint/cst-quint",
             ".github/workflows/ci.yml",
             "cst.invowkmod/invowkfile.cue",
+            "cst.invowkmod/invowkmod.cue",
+            "cst.invowkmod/scripts/test-lint.sh",
             ".github/actions/setup-invowk/action.yml",
             "cst_core/__init__.py",
             "cst_core/domain/__init__.py",

@@ -11,7 +11,7 @@ inputs:
   version:
     description: Exact invowk release tag to install
     required: false
-    default: 'v0.19.0'
+    default: 'v0.20.0'
   sha256:
     description: >-
       Expected SHA256 of invowk_<version>_linux_<arch>.tar.gz. Only needed for a
@@ -69,8 +69,8 @@ runs:
         # checks each archive against checksums.txt, hashes the binary inside,
         # and prints the two lines to paste here. Then change the default above.
         case "${INPUT_VERSION}/${arch}" in
-          v0.19.0/amd64) pinned="69253a4e6c68142d5a0095be9dbbdfaad873bfd6f12da9bebfbbce05c8a8a4a8"; pinned_bin="fcec77694d777fee80dec23a626cc6d0cdd2f4c43e1bb06069b7eaaf2bb15147" ;;
-          v0.19.0/arm64) pinned="de9862e2680d52b72e927d2f925ae1ca8ba2d02350d0d49a1b2121d18fc971f9"; pinned_bin="7923e84d63af41a2e71815211bc784c9ac9fae7467afedf77585222b8cedff02" ;;
+          v0.20.0/amd64) pinned="c75b89f150436989cbc49897e12e42373ca92aeb00d8225a26e721735cb32411"; pinned_bin="07ae01cd78d938418a476556f18172b166f16c1cea042f5e436b84e73fb00aee" ;;
+          v0.20.0/arm64) pinned="1688dc6d3b1adde50769eb79ba65b328426bb1ddac391dc901b81e12f4a72373"; pinned_bin="98914799f475db21b6dae0a2721686e86b211ccdeb823876e5ba1c9988336fbd" ;;
           *) pinned=""; pinned_bin="" ;;
         esac
 

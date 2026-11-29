@@ -212,7 +212,9 @@ also supports filtering and dry listing without starting containers:
   `toolchains`, `vm`, `doctor`, `install`, `nas`), repeatable or
   comma-separated; when both `--tag` and `--match` are passed, both must match.
 - `--list_tests` (`run.py --list-tests`): list matching test names and tags and
-  exit without building or starting Docker containers (`run.py` also supports
+  exit without building or starting Docker containers (prefer `invowk cmd test e2e list [--tag T] [--match P]`
+  when Docker is not installed or unavailable, since `test e2e tier1` requires
+  `docker` and `containers` capability in preflight; `run.py` also supports
   `--match` and `--list-tests` with `--tier 2`).
 
 Tier 1 also supports balanced LPT sharding across independent systemd + NAS

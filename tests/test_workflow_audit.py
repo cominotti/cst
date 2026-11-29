@@ -54,6 +54,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 import os
+from pathlib import Path
 import re
 import tempfile
 import unittest
@@ -62,7 +63,8 @@ from cst_core.domain.text import group, group_or_none
 from tests.repo_files import REPO, repo_files
 
 CONFIG = ".github/zizmor.yml"
-INVOWKFILE = "cst.invowkmod/invowkfile.cue"
+INVOWKMOD_DIR = "cst.invowkmod"
+INVOWKFILE = f"{INVOWKMOD_DIR}/invowkfile.cue"
 NIGHTLY = ".github/workflows/nightly.yml"
 # The exact commands of the two audit tasks, word for word. Any other word
 # (an option such as --no-exit-codes, --fix, --min-severity, --ignore or
@@ -211,21 +213,90 @@ def inline_ignores(repo: str, files: Iterable[str]) -> list[str]:
     return out
 
 
-def task_script(cue: str, name: str) -> str | None:
+_SCRIPT_KEY_RE = re.compile(r"\bscript\s*:\s*\{")
+_SCRIPT_FIELD_RE = re.compile(r"\b(content|file)\s*:")
+_CUE_STRING_RE = re.compile(r'\s*(?:"""(?P<long>.*?)"""|"(?P<short>(?:[^"\\]|\\.)*)")', re.DOTALL)
+
+
+def _brace_end(code: str, open_pos: int) -> int | None:
+    """Return index right after the matching `}` for `{` at `open_pos` in blanked CUE `code`."""
+    depth = 0
+    for idx in range(open_pos, len(code)):
+        ch = code[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return idx + 1
+    return None
+
+
+def _script_structs(text: str) -> list[tuple[str, str]]:
+    """Return `(raw_slice, code_slice)` for real CUE `script: { ... }` blocks (comments/strings ignored)."""
+    code = _code_only(text)
+    out: list[tuple[str, str]] = []
+    for match in _SCRIPT_KEY_RE.finditer(code):
+        end = _brace_end(code, match.end() - 1)
+        if end is not None:
+            out.append((text[match.start() : end], code[match.start() : end]))
+    return out
+
+
+def _resolve_module_script(repo_root: str | os.PathLike[str], rel: str) -> Path | None:
+    """Resolve `rel` strictly inside `<repo_root>/cst.invowkmod/`, returning None on escape or bad path."""
+    if not rel or rel.startswith("/"):
+        return None
+    mod_root = (Path(repo_root) / INVOWKMOD_DIR).resolve()
+    candidate = (mod_root / rel).resolve()
+    try:
+        candidate.relative_to(mod_root)
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
+
+
+def module_script_files(cue: str) -> set[str]:
+    """Return repo-relative `cst.invowkmod/<rel>` paths referenced via `script: {file: ...}` in `cue`."""
+    refs: set[str] = set()
+    for raw_slice, code_slice in _script_structs(cue):
+        for field in _SCRIPT_FIELD_RE.finditer(code_slice):
+            if field.group(1) != "file":
+                continue
+            lit = _CUE_STRING_RE.match(raw_slice, field.end())
+            if lit is not None:
+                val = group_or_none(lit, "short")
+                if val is not None:
+                    refs.add(f"{INVOWKMOD_DIR}/{val}")
+    return refs
+
+
+def task_script(cue: str, name: str, *, repo: str | os.PathLike[str] | None = None) -> str | None:
     """The script of the invowk task `name` in the text of invowkfile.cue (None: no such task).
 
+    Supports both inline `script: {content: ...}` and module-relative `script: {file: ...}` scripts.
     A task starts at a `name:` indented by two tabs, as invowkfile.cue writes them.
     """
-    found = re.search(
-        r'\n\t\tname:\s*"' + re.escape(name) + r'"(?:(?!\n\t\tname:).)*?script:\s*\{content:\s*'
-        r'(?:"""(?P<long>.*?)"""|"(?P<short>(?:[^"\\]|\\.)*)")',
-        cue,
-        re.DOTALL,
-    )
-    if found is None:
+    block = task_block(cue, name)
+    if block is None:
         return None
-    long = group_or_none(found, "long")
-    return long if long is not None else group_or_none(found, "short")
+    code_block = _code_only(block)
+    impl_match = re.search(r"\bimplementations\s*:", code_block)
+    target = block[impl_match.end() :] if impl_match is not None else block
+    for raw_slice, code_slice in _script_structs(target):
+        for field in _SCRIPT_FIELD_RE.finditer(code_slice):
+            kind = field.group(1)
+            lit = _CUE_STRING_RE.match(raw_slice, field.end())
+            if lit is None:
+                continue
+            if kind == "content":
+                long = group_or_none(lit, "long")
+                return long if long is not None else group_or_none(lit, "short")
+            rel = group_or_none(lit, "short")
+            if rel is not None:
+                path = _resolve_module_script(REPO if repo is None else repo, rel)
+                return None if path is None else path.read_text(encoding="utf-8")
+    return None
 
 
 def task_problems(cue: str) -> list[str]:
@@ -1198,6 +1269,47 @@ class WorkflowAuditTest(unittest.TestCase):
         ):
             with self.subTest(ok=ok):
                 self.assertEqual(artifact_upload_problems("ci.yml", ok), [])
+
+    def test_task_script_resolves_module_files_and_rejects_escapes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cst-script-ref-") as tmp:
+            mod_dir = Path(tmp) / INVOWKMOD_DIR
+            scripts_dir = mod_dir / "scripts"
+            scripts_dir.mkdir(parents=True)
+            (scripts_dir / "demo.sh").write_text("#!/usr/bin/env bash\necho demo\n", encoding="utf-8")
+            (Path(tmp) / "outside.sh").write_text("echo escape\n", encoding="utf-8")
+            cue = (
+                "cmds: [\n"
+                '\t{\n\t\tname: "demo"\n\t\timplementations: [{script: {file: "scripts/demo.sh"}}]\n\t},\n'
+                '\t{\n\t\tname: "with-interp"\n'
+                '\t\timplementations: [{script: {interpreter: "bash", file: "scripts/demo.sh"}}]\n\t},\n'
+                '\t{\n\t\tname: "escape"\n\t\timplementations: [{script: {file: "../outside.sh"}}]\n\t},\n'
+                '\t{\n\t\tname: "abs"\n\t\timplementations: [{script: {file: "/etc/passwd"}}]\n\t},\n'
+                '\t{\n\t\tname: "missing"\n\t\timplementations: [{script: {file: "scripts/missing.sh"}}]\n\t},\n'
+                '\t{\n\t\tname: "inline"\n\t\timplementations: [{script: {content: "echo hi"}}]\n\t},\n'
+                '\t{\n\t\tname: "commented"\n\t\t// script: {file: "scripts/old.sh"}\n'
+                '\t\tdepends_on: {custom_checks: [{name: "c", script: {content: "true"}}]}\n'
+                '\t\timplementations: [{script: {content: """\n'
+                '\t\t\t# file: "scripts/ghost.sh"\n'
+                '\t\t\techo "${HOME}"\n'
+                '\t\t\t"""}}]\n\t},\n'
+                "]\n"
+            )
+            self.assertEqual(task_script(cue, "demo", repo=tmp), "#!/usr/bin/env bash\necho demo\n")
+            self.assertEqual(task_script(cue, "with-interp", repo=tmp), "#!/usr/bin/env bash\necho demo\n")
+            self.assertIsNone(task_script(cue, "escape", repo=tmp))
+            self.assertIsNone(task_script(cue, "abs", repo=tmp))
+            self.assertIsNone(task_script(cue, "missing", repo=tmp))
+            self.assertEqual(task_script(cue, "inline", repo=tmp), "echo hi")
+            self.assertIn('echo "${HOME}"', task_script(cue, "commented", repo=tmp) or "")
+            self.assertEqual(
+                module_script_files(cue),
+                {
+                    f"{INVOWKMOD_DIR}/scripts/demo.sh",
+                    f"{INVOWKMOD_DIR}/../outside.sh",
+                    f"{INVOWKMOD_DIR}//etc/passwd",
+                    f"{INVOWKMOD_DIR}/scripts/missing.sh",
+                },
+            )
 
 
 if __name__ == "__main__":

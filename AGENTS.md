@@ -157,6 +157,7 @@ invowk cmd ci fast-gates [--mbt] [--rebuild] [--jobs N] # local CI-parity Fedora
 invowk cmd fmt                                # ruff's safe fixes, then ruff format
 invowk cmd test coverage                      # unit suite under coverage.py + COVERAGE_FLOORS (slow; the nightly runs it)
 invowk cmd test mbt [--profile dev|ci|nightly] [--examples N] [--seed N] [--jobs N] [--affected [--base REF]] # Hypothesis tests of tests/mbt (through uv; CI: ci profile)
+invowk cmd test e2e list [--tag T] [--match P] # list matching Tier 1 E2E tests without Docker (unprivileged)
 invowk cmd test e2e tier1 [--tag T] [--match P] [--shard I/N] [--jobs N] [--list_tests] # Docker, Fedora 45 + systemd; auto-parallel locally when >4 tests selected
 invowk cmd test e2e pick [--keep_logs] [--rebuild] [--jobs N] # pick Tier 1 E2E tag(s) interactively (TTY) and run them
 invowk cmd test mutation swap/domain.py swap.tests.test_swap --functions share  # optional (see below)
@@ -167,6 +168,11 @@ invowk cmd test quint [--instance NAME] [--traces] # optional: TLC on the Quint 
   (CI's fast gates run both, mbt with `--profile ci`), and `test e2e tier1` when
   the change adds or touches a tier 1 E2E test (if its container does not
   start, say so in the pull request).
+- When editing [cst.invowkmod/](cst.invowkmod/invowkfile.cue), consult
+  `invowk agent guide [topic]` and `invowk agent schema [invowkfile|invowkmod|config]`,
+  then verify with `invowk validate cst.invowkmod`, `invowk cmd --ivk-dry-run <task>`,
+  and `invowk audit --severity info cst.invowkmod` (and `invowk cmd test lint` for
+  scripts under `cst.invowkmod/scripts/`).
 - Budgets and ceilings (`IO_BUDGETS`, `RUFF_BUDGETS`, `CEILINGS`, the
   allow-lists `invowk cmd fix budgets` lists, ...) fail only when the code is
   above an entry: never above; lowered with `invowk cmd fix budgets`. The

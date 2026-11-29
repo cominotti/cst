@@ -61,6 +61,8 @@ shared files, and then runs the affected `tests/mbt` modules (see
 `--list_tests`, `--shard I/N`, and `--jobs N`. For interactive selection in a
 terminal, `invowk cmd test pick` filters unit test modules (`invowk tui filter`)
 and `invowk cmd test e2e pick` picks Tier 1 E2E tags (`invowk tui choose --no-limit`).
+`invowk cmd test e2e list [--tag T] [--match P]` lists Tier 1 E2E tests
+without requiring Docker or `containers` capability.
 `invowk cmd cst perf` and `invowk cmd cst sync plan` expose the read-only
 `./cst perf` and `./cst sync plan` checks alongside `cst doctor` and `cst status`
 using `passthrough: true`, so native flags (`--brief`, `--axis`, `--compact`,
@@ -69,25 +71,54 @@ underlying subcommand accepts it — `./cst status` takes no arguments) pass
 straight through without underscore translation; place any `--ivk-*` flag
 before the command name (`invowk cmd --ivk-dry-run cst doctor --brief`).
 
-`cst.invowkmod` requires `invowk` `v0.19.0` or newer (`invowk_version: ">=0.19.0"`
+`cst.invowkmod` requires `invowk` `v0.20.0` or newer (`invowk_version: ">=0.20.0"`
 in [cst.invowkmod/invowkmod.cue](../cst.invowkmod/invowkmod.cue) and
 [cst.invowkmod/invowkfile.cue](../cst.invowkmod/invowkfile.cue)):
-- usage errors exit `2`, and `INVOWK_NO_CWD=1` / `--ivk-no-cwd` (paired with
-  `INVOWK_CONFIG` pointing at a user config that `includes` `cst.invowkmod`)
-  allows invoking the module from another directory without discovering
-  `./invowkfile.cue` or `./config.cue` from the current directory;
+- usage errors exit `2` (including declarative `validation` regexes on flags
+  and arguments such as `--profile`, `--jobs`, `--seed`, `--shard`, `--out`,
+  `--timeout`, and `ci pin-invowk`'s `version`), and `INVOWK_NO_CWD=1` /
+  `--ivk-no-cwd` (paired with `INVOWK_CONFIG` pointing at a user config that
+  `includes` `cst.invowkmod`) allows invoking the module from another directory
+  without discovering `./invowkfile.cue` or `./config.cue` from the current
+  directory;
 - non-TTY and `NO_COLOR` runs emit plain text without ANSI escapes, and
   commands returning a non-zero exit status (such as `cst doctor` or `cst perf`
   exiting `1` on `WARN`/`ATTENTION`) forward that status without an extra
   error banner;
 - `SIGTERM` and `SIGHUP` forward termination and clean up child process groups,
   temporary scripts, and ephemeral containers;
-- the local check, format, fix, unit/MBT/mutation/Quint test, `test all`, and
-  read-only `cst doctor`/`cst perf`/`cst sync plan` tasks declare
+- every command sets `env_inherit_mode: "allow"` with an explicit
+  `env_inherit_allow` profile (`invowk audit --severity info cst.invowkmod`
+  passes with zero findings, and both `check` and `ci audit` enforce
+  `--severity info`);
+- orchestrating tasks declare `depends_on.cmds`, `ci uv-audit` and
+  `ci pin-invowk` declare `capabilities: [{alternatives: ["internet"]}]`, and
+  the local check, format, fix, unit/MBT/mutation/Quint test, `test e2e list`,
+  `test all`, and read-only `cst doctor`/`cst perf`/`cst sync plan` tasks declare
   `capabilities: [{alternatives: ["unprivileged"]}]` so accidental root runs
   fail preflight (while `ci audit`, `ci uv-audit`, `ci fast-gates`,
-  `ci pin-invowk`, `cst status`, and the standalone `test e2e *` tasks remain
-  unrestricted so CI/nightly root steps keep working).
+  `ci pin-invowk`, `cst status`, and the standalone Docker `test e2e tier1|pick|tier2`
+  tasks remain without `unprivileged` so CI/nightly root steps keep working);
+- substantive multi-step bash tasks live in `cst.invowkmod/scripts/*.sh`
+  (`script: {file: "scripts/..."}`), so `invowk cmd test lint` (`bash -n` and
+  `shellcheck -S warning`) covers them directly (checked for completeness and
+  no orphans by `tests/test_distribution.py`);
+- fast local dev tasks (`test arch`, `test affected`, `test module`, `test docs`,
+  `test license`, `test lint`, `test pylint`, `test types`) define scoped `watch:`
+  configs for `invowk cmd -W` / `--ivk-watch`;
+- `ci fast-gates` intentionally remains on `runtimes: [{name: "native"}]` +
+  `docker` (`scripts/ci-fast-gates.sh`) rather than `runtime: "container"`: on
+  Fedora with SELinux enforcing, `workspace_mount`'s default `:z` relabels the
+  host checkout (disallowed by `tests/test_invowk_tasks.py`), while
+  `selinux_label: "none"` triggers a `container-mount` audit finding unless the
+  operator disables SELinux labeling globally in `config.cue`, and `native`
+  keeps exact 1:1 parity with `ci.yml`'s `/repo:ro` + `runuser -u ci` command;
+- when editing `cst.invowkmod/`, use `invowk agent guide [topic]` and
+  `invowk agent schema [invowkfile|invowkmod|config]`, then check changes with
+  `invowk validate cst.invowkmod`, `invowk cmd --ivk-dry-run <task>`, and
+  `invowk audit --severity info cst.invowkmod`. For local shell completion, run
+  `eval "$(invowk completion bash)"` (or `zsh`/`fish`; wrapper aliases support
+  `--alias` and `--prefix`).
 
 ## Test performance on a workstation
 
@@ -1560,7 +1591,7 @@ test quint` when a pull request (or a push to main) changes a path under
 the NAS spec models (`vm/application/nas.py`, `vm/application/nas_torn.py`, `vm/adapters/restic.py`,
 `vm/adapters/backup.py`, `vm/domain/backup.py`, `vm/domain/__init__.py`), its replay
 (`vm/tests/test_vm_nas_replay.py`), what runs the job
-(`.github/workflows/ci.yml`, `cst.invowkmod/invowkfile.cue`,
+(`.github/workflows/ci.yml`, `cst.invowkmod/*`,
 `.github/actions/setup-invowk/`), or what `cst-quint` imports (today
 `cst_core/domain/errors.py`, `values.py`, `tests/xdg_cache.py` and their
 packages' `__init__.py`);

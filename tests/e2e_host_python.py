@@ -692,7 +692,7 @@ def _runs(repo: str, lines: Iterable[tuple[int, str]], cue: str, where: str) -> 
         scan(line, f"{where}:{n}")
         for found in _INVOWK_RUN.finditer(line):
             task = group(found, 1).strip()
-            script = task_script(cue, task)
+            script = task_script(cue, task, repo=repo)
             if script is None:
                 problems.append(f"{where}:{n}: runs `invowk cmd {task}`, which is no task of {INVOWKFILE}")
                 continue

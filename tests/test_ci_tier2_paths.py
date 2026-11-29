@@ -26,7 +26,7 @@ from tests.repo_files import REPO, repo_files
 from tests.test_workflow_audit import CI
 
 _TIER2_SEED_DIRS = ("btrfs", "cpu", "vm", "doctor", "cst_core")
-_TIER2_RUNTIME_PREFIXES = ("tests/e2e/", "btrfs/tests/fixtures/steam/")
+_TIER2_RUNTIME_PREFIXES = ("tests/e2e/", "btrfs/tests/fixtures/steam/", "cst.invowkmod/")
 _TIER2_STATIC_ENTRIES = (
     "cst",
     "btrfs-setup.sh",
@@ -35,7 +35,6 @@ _TIER2_STATIC_ENTRIES = (
     ".github/workflows/ci.yml",
     ".github/actions/prep-e2e-runner/action.yml",
     ".github/actions/setup-invowk/action.yml",
-    "cst.invowkmod/invowkfile.cue",
     "pyproject.toml",
     "uv.lock",
 )

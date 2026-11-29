@@ -57,6 +57,7 @@ from cst_core.domain.values import OctalMode
 from tests.duplication import is_shell
 from tests.repo_files import REPO, repo_files
 from tests.shell_files import SHELL_TEST_SCRIPTS, shell_files
+from tests.test_workflow_audit import INVOWKFILE, INVOWKMOD_DIR, module_script_files
 
 SYSTEM_PYTHON: Final = "/usr/bin/python3"
 
@@ -89,7 +90,8 @@ HELP_MODES: Final[dict[str, tuple[tuple[str, ...], int]]] = {
 # them must be a manifest source (or checkout-only, with a reason).
 _INSTALLABLE_DIRS: Final = ("/units/", "/sysctl/", "/tmpfiles/", "/snapshots/")
 _INSTALLABLE_SUFFIXES: Final = (".in", ".conf", ".ini", ".rules", ".service", ".timer", ".slice", ".mount")
-_NOT_SHIPPED_PREFIXES: Final = ("tests/", ".github/", "docs/")
+_NOT_SHIPPED_PREFIXES: Final = ("tests/", ".github/", "docs/", f"{INVOWKMOD_DIR}/")
+_INVOWK_SCRIPTS_PREFIX: Final = f"{INVOWKMOD_DIR}/scripts/"
 
 
 def _is_production(rel: str) -> bool:
@@ -183,6 +185,45 @@ def manifest_completeness_problems(files: list[str]) -> list[str]:
 
 _SOURCE_LINE = re.compile(r"^\s*(?:source|\.)\s+\S")
 _DIRECTIVE = re.compile(r"#\s*shellcheck\s+source=(\S+)")
+
+
+def invowk_script_problems(cue: str, files: Sequence[str], repo: str = REPO) -> tuple[set[str], list[str]]:
+    """Validate `script: {file: ...}` references in invowkfile.cue against `cst.invowkmod/scripts/`.
+
+    Returns `(valid_script_paths, problems)`: every referenced file must stay under
+    `cst.invowkmod/scripts/` and exist as a regular file on disk, and every shell file
+    under `cst.invowkmod/scripts/` must be referenced by a task.
+    """
+    problems: list[str] = []
+    valid_refs: set[str] = set()
+    scripts_root = (Path(repo) / _INVOWK_SCRIPTS_PREFIX).resolve()
+    mod_root = (Path(repo) / INVOWKMOD_DIR).resolve()
+    for ref in sorted(module_script_files(cue)):
+        rel = ref.removeprefix(f"{INVOWKMOD_DIR}/")
+        if not rel or rel.startswith("/"):
+            problems.append(f"{INVOWKFILE}: script file {rel!r} must be a relative path under scripts/")
+            continue
+        raw_candidate = mod_root / rel
+        if raw_candidate.is_symlink():
+            problems.append(f"{INVOWKFILE}: script file {rel!r} must not be a symlink")
+            continue
+        candidate = raw_candidate.resolve()
+        try:
+            rel_to_scripts = candidate.relative_to(scripts_root)
+        except ValueError:
+            problems.append(f"{INVOWKFILE}: script file {rel!r} escapes {_INVOWK_SCRIPTS_PREFIX}")
+            continue
+        repo_rel = f"{_INVOWK_SCRIPTS_PREFIX}{rel_to_scripts.as_posix()}"
+        if not candidate.is_file():
+            problems.append(f"{INVOWKFILE}: script file {repo_rel} does not exist")
+            continue
+        valid_refs.add(repo_rel)
+    problems.extend(
+        f"{rel}: unreferenced script under {_INVOWK_SCRIPTS_PREFIX}"
+        for rel in files
+        if rel.startswith(_INVOWK_SCRIPTS_PREFIX) and rel not in valid_refs
+    )
+    return valid_refs, problems
 
 
 def source_problems(rel: str, text: str) -> list[str]:
@@ -365,9 +406,12 @@ class DistributionGateTest(unittest.TestCase):
 
     def test_every_shell_file_is_known_and_parses(self) -> None:
         installed = {e.src for e in INSTALL_MANIFEST if e.kind == "shell"}
-        known = installed | SETUP_ENTRYPOINTS | CHECKOUT_ONLY_EXECUTABLES | SHELL_TEST_SCRIPTS
+        cue = Path(REPO, INVOWKFILE).read_text(encoding="utf-8")
         files = shell_files()
-        problems = [
+        invowk_scripts, script_problems = invowk_script_problems(cue, files)
+        known = installed | SETUP_ENTRYPOINTS | CHECKOUT_ONLY_EXECUTABLES | SHELL_TEST_SCRIPTS | invowk_scripts
+        problems = list(script_problems)
+        problems += [
             f"{rel}: a shell file of no known kind: add it to INSTALL_MANIFEST (kind shell), SETUP_ENTRYPOINTS "
             "or CHECKOUT_ONLY_EXECUTABLES (cst_core/domain/install.py), or SHELL_TEST_SCRIPTS (tests/shell_files.py)"
             for rel in files
@@ -388,8 +432,38 @@ class DistributionGateTest(unittest.TestCase):
                 problems.append(f"{rel}: bash -n: {r.stderr.strip()}")
         self.assertEqual(problems, [], "\n".join(problems))
         # Every shell kind in the lists is found by the inventory (a lint list cannot miss one).
-        missing = sorted(rel for rel in installed | SETUP_ENTRYPOINTS if rel not in files)
+        missing = sorted(rel for rel in installed | SETUP_ENTRYPOINTS | invowk_scripts if rel not in files)
         self.assertEqual(missing, [], "shell entries tests/shell_files.py does not find")
+
+    def test_invowk_script_problems_checks_refs_missing_escapes_and_orphans(self) -> None:
+        tmp = tempfile.mkdtemp(prefix="cst-invowk-scripts-")
+        self.addCleanup(shutil.rmtree, tmp)
+        scripts_dir = Path(tmp, _INVOWK_SCRIPTS_PREFIX)
+        scripts_dir.mkdir(parents=True)
+        (scripts_dir / "ok.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+        (scripts_dir / "orphan.sh").write_text("#!/usr/bin/env bash\necho orphan\n", encoding="utf-8")
+        (scripts_dir / "alias.sh").symlink_to("ok.sh")
+        cue = (
+            "cmds: [\n"
+            '\t{name: "ok", implementations: [{script: {file: "scripts/ok.sh"}}]},\n'
+            '\t{name: "alias", implementations: [{script: {file: "scripts/alias.sh"}}]},\n'
+            '\t{name: "missing", implementations: [{script: {file: "scripts/missing.sh"}}]},\n'
+            '\t{name: "escape", implementations: [{script: {file: "../escape.sh"}}]},\n'
+            '\t{name: "abs", implementations: [{script: {file: "/tmp/abs.sh"}}]},\n'
+            "]\n"
+        )
+        valid, problems = invowk_script_problems(
+            cue,
+            [f"{_INVOWK_SCRIPTS_PREFIX}ok.sh", f"{_INVOWK_SCRIPTS_PREFIX}orphan.sh"],
+            repo=tmp,
+        )
+        self.assertEqual(valid, {f"{_INVOWK_SCRIPTS_PREFIX}ok.sh"})
+        self.assertEqual(len(problems), 5, problems)
+        self.assertTrue(any("must not be a symlink" in p for p in problems), problems)
+        self.assertTrue(any("scripts/missing.sh does not exist" in p for p in problems), problems)
+        self.assertTrue(any("escapes" in p for p in problems), problems)
+        self.assertTrue(any("must be a relative path" in p for p in problems), problems)
+        self.assertTrue(any("unreferenced script" in p for p in problems), problems)
 
     def test_shell_detection(self) -> None:
         tmp = tempfile.mkdtemp(prefix="cst-shell-")
