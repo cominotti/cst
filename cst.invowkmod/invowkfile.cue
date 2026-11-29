@@ -25,6 +25,7 @@ _env_base: [
 	"XDG_DATA_HOME",
 	"XDG_RUNTIME_DIR",
 	"CI",
+	"GITHUB_ACTIONS",
 ]
 _env_invowk: ["INVOWK_CONFIG", "INVOWK_NO_CWD"]
 _env_network: [
@@ -81,8 +82,30 @@ _env_cst_host: [
 	"SCCACHE_CACHE_SIZE",
 	"CARGO_NET_OFFLINE",
 	"UV_CACHE_DIR",
+	"TZ",
+	"XDG_DATA_DIRS",
 ]
 _watch_ignore: ["**/.git/**", "**/__pycache__/**", "tests/e2e/.artifacts/**"]
+_watch_python: [
+	"**/*.py",
+	"pyproject.toml",
+	"bluetooth/bt-*",
+	"btrfs/btrfs-*",
+	"btrfs/chrome-cache",
+	"btrfs/cst-pending-alerts",
+	"btrfs/docker-*",
+	"cpu/cpu-*",
+	"cpu/game-profile",
+	"cpu/vm-pin",
+	"desktop/cst-desktop",
+	"doctor/cst-doctor",
+	"perf/cst-perf",
+	"sync/cst-sync",
+	"tests/mutation/cst-mutation",
+	"tests/quint/cst-quint",
+	"toolchains/cst-toolchains",
+	"vm/cst-vm",
+]
 
 depends_on: {
 	tools: [
@@ -100,6 +123,7 @@ cmds: [
 		depends_on: {
 			tools: [
 				{alternatives: ["invowk"]},
+				{alternatives: ["git"]},
 				{alternatives: ["shellcheck", "toolbox"]},
 				{alternatives: ["uv"]},
 			]
@@ -161,6 +185,7 @@ cmds: [
 		category:    "test"
 		description: "Run all unit tests in parallel across CPU cores (with a socket as stdin, see tests/run_unit.py) without generating __pycache__"
 		depends_on: {
+			tools:        [{alternatives: ["git"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		flags: [
@@ -187,10 +212,11 @@ cmds: [
 		category:    "test"
 		description: "Run the static gate modules only (tests/run_unit.py --gates: architecture, budgets, entry points, manifest, Python and shell lists, docs)"
 		depends_on: {
+			tools:        [{alternatives: ["git"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		watch: {
-			patterns: ["**/*.py", "pyproject.toml", "cst.invowkmod/**"]
+			patterns: list.Concat([_watch_python, ["**/*.md", "**/*.sh", "**/*.bash", "cst.invowkmod/**", ".github/**"]])
 			debounce: "500ms"
 			ignore:   _watch_ignore
 		}
@@ -225,7 +251,7 @@ cmds: [
 			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
 		]
 		watch: {
-			patterns: ["**/*.py", "pyproject.toml", "cst.invowkmod/**"]
+			patterns: list.Concat([_watch_python, ["cst.invowkmod/**"]])
 			debounce: "500ms"
 			ignore:   _watch_ignore
 		}
@@ -251,7 +277,7 @@ cmds: [
 			{name: "name", description: "A unittest name, e.g. vm.tests.test_vm or vm.tests.test_vm.PartsTest.test_disks_nvram_tpm", required: true},
 		]
 		watch: {
-			patterns: ["**/*.py", "pyproject.toml", "cst.invowkmod/**"]
+			patterns: list.Concat([_watch_python, ["cst.invowkmod/**"]])
 			debounce: "500ms"
 			ignore:   _watch_ignore
 		}
@@ -300,6 +326,7 @@ cmds: [
 		category:    "test"
 		description: "Run the docs gate alone (tests/test_docs.py: links and anchors, the AGENTS.md index, skills and rules)"
 		depends_on: {
+			tools:        [{alternatives: ["git"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		watch: {
@@ -322,6 +349,7 @@ cmds: [
 		category:    "test"
 		description: "Run the license header gate alone (tests/test_license_headers.py: the SPDX line in every file, the exemptions, LICENSE's notice)"
 		depends_on: {
+			tools:        [{alternatives: ["git"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		watch: {
@@ -344,6 +372,7 @@ cmds: [
 		category:    "check"
 		description: "List the files that lack the SPDX license header (dry run); with --apply, insert it (tests/license_headers.py; a second run changes nothing)"
 		depends_on: {
+			tools:        [{alternatives: ["git"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		flags: [
@@ -397,7 +426,10 @@ cmds: [
 		category:    "test"
 		description: "Run bash -n and shellcheck on every shell file of the checkout (the list tests/shell_files.py prints)"
 		depends_on: {
-			tools: [{alternatives: ["shellcheck", "toolbox"]}]
+			tools: [
+				{alternatives: ["git"]},
+				{alternatives: ["shellcheck", "toolbox"]},
+			]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		watch: {
@@ -409,7 +441,9 @@ cmds: [
 				"cst",
 				"btrfs/btrfs-notify",
 				"btrfs/btrfs-snapshot",
+				"btrfs/btrfs-stall-watch",
 				"toolchains/rustc-wrapper",
+				"tests/uv-dev",
 			]
 			debounce: "500ms"
 			ignore:   _watch_ignore
@@ -433,7 +467,7 @@ cmds: [
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		watch: {
-			patterns: ["**/*.py", "pyproject.toml"]
+			patterns: _watch_python
 			debounce: "500ms"
 			ignore:   _watch_ignore
 		}
@@ -461,7 +495,7 @@ cmds: [
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		watch: {
-			patterns: ["**/*.py", "pyproject.toml"]
+			patterns: _watch_python
 			debounce: "500ms"
 			ignore:   _watch_ignore
 		}
@@ -509,7 +543,10 @@ cmds: [
 			{name: "out", validation: "^/", description: "A folder outside the checkout for the data and the reports (default: a new folder under ~/.cache/cst-coverage/)"},
 		]
 		depends_on: {
-			tools: [{alternatives: ["uv"]}]
+			tools: [
+				{alternatives: ["uv"]},
+				{alternatives: ["git"]},
+			]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
@@ -538,7 +575,10 @@ cmds: [
 			{name: "base", description: "With --affected: the git ref to diff against (default: merge-base with main, or HEAD)"},
 		]
 		depends_on: {
-			tools: [{alternatives: ["uv"]}]
+			tools: [
+				{alternatives: ["uv"]},
+				{alternatives: ["git"]},
+			]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
@@ -678,7 +718,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network])
 			}]
 			timeout: "20m"
 			script: {file: "scripts/test-e2e-tier1.sh"}
@@ -711,7 +751,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_docker, _env_network])
 			}]
 			timeout: "20m"
 			script: {file: "scripts/test-e2e-pick.sh"}
@@ -736,7 +776,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network])
 			}]
 			timeout: "30m"
 			script: {content: """
@@ -756,6 +796,7 @@ cmds: [
 		depends_on: {
 			tools: [
 				{alternatives: ["invowk"]},
+				{alternatives: ["git"]},
 				{alternatives: ["docker"]},
 				{alternatives: ["shellcheck", "toolbox"]},
 				{alternatives: ["uv"]},
