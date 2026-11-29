@@ -318,6 +318,7 @@ class GitAffectedIntegrationTest(unittest.TestCase):
         _git(tmp, "init", "-b", "main")
         _git(tmp, "config", "user.email", "t@example.com")
         _git(tmp, "config", "user.name", "Test")
+        _git(tmp, "config", "commit.gpgsign", "false")
         (tmp / "swap").mkdir()
         (tmp / "swap" / "domain.py").write_text("X = 1\n", encoding="utf-8")
         _git(tmp, "add", "swap/domain.py")

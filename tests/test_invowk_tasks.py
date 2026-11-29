@@ -105,6 +105,7 @@ _WATCHED_DEV_TASKS: Final[tuple[str, ...]] = (
 _TIMEOUT_TASKS: Final[tuple[str, ...]] = (
     "check",
     "test unit",
+    "test arch",
     "test affected",
     "test coverage",
     "test mbt",
@@ -469,6 +470,7 @@ class InvowkModulePolicyTest(unittest.TestCase):
 
     def test_every_task_uses_explicit_env_inherit_allow(self) -> None:
         cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        self.assertNotIn("SSH_AUTH_SOCK", cue)
         for task_name in _TASK_NAME_RE.findall(cue):
             with self.subTest(task=task_name):
                 block = task_block(cue, task_name)

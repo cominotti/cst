@@ -871,7 +871,13 @@ class ParseArgsAndJobsTest(unittest.TestCase):
                 fh.write(text)
 
         def git(*args: str) -> None:
-            subprocess.run(["git", "-C", tmp, *args], capture_output=True, stdin=subprocess.DEVNULL, check=True)
+            subprocess.run(
+                ["git", "-C", tmp, *args],
+                env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"},
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                check=True,
+            )
 
         git("init", "-q", "-b", "main")
         git("add", ".")

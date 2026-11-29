@@ -42,7 +42,6 @@ _env_network: [
 // Never include in `test workflows` or `ci uv-audit` (tests/test_workflow_audit.py forbids UV_*/ZIZMOR_* there).
 _env_uv_cache: ["UV_CACHE_DIR"]
 _env_toolbox: ["DBUS_SESSION_BUS_ADDRESS", "CONTAINER_HOST", "TOOLBOX_PATH"]
-_env_git: ["SSH_AUTH_SOCK"]
 _env_mbt: ["CST_TEST_JOBS", "CST_MBT_PROFILE", "CST_MBT_EXAMPLES", "CST_MBT_SEED", "HYPOTHESIS_PROFILE"]
 _env_docker: [
 	"DOCKER_HOST",
@@ -118,7 +117,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_toolbox, _env_git, _env_network, _env_uv_cache, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_toolbox, _env_network, _env_uv_cache, ["CST_TEST_JOBS"]])
 			}]
 			timeout: "20m"
 			script: {content: """
@@ -172,7 +171,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_git, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, ["CST_TEST_JOBS"]])
 			}]
 			timeout: "15m"
 			script: {content: """
@@ -202,6 +201,7 @@ cmds: [
 				env_inherit_mode:  "allow"
 				env_inherit_allow: _env_base
 			}]
+			timeout: "5m"
 			script: {content: "python3 -I -B tests/run_unit.py -v --gates"}
 		}]
 	},
@@ -234,7 +234,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_git, _env_network, _env_uv_cache, _env_mbt])
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_network, _env_uv_cache, _env_mbt])
 			}]
 			timeout: "15m"
 			script: {file: "scripts/test-affected.sh"}
@@ -260,7 +260,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_git, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, ["CST_TEST_JOBS"]])
 			}]
 			script: {content: """
 				set -euo pipefail
@@ -290,7 +290,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_git, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, ["CST_TEST_JOBS"]])
 			}]
 			script: {file: "scripts/test-pick.sh"}
 		}]
@@ -517,7 +517,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_git, _env_network, _env_uv_cache])
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache])
 			}]
 			timeout: "20m"
 			script: {file: "scripts/test-coverage.sh"}
@@ -546,7 +546,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_git, _env_network, _env_uv_cache, _env_mbt])
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache, _env_mbt])
 			}]
 			timeout: "10m"
 			script: {file: "scripts/test-mbt.sh"}
@@ -581,7 +581,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_git, _env_network, _env_uv_cache])
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache])
 			}]
 			timeout: "30m"
 			script: {content: """
@@ -779,7 +779,7 @@ cmds: [
 			runtimes: [{
 				name:              "native"
 				env_inherit_mode:  "allow"
-				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_toolbox, _env_git, _env_docker, _env_network, _env_uv_cache, ["CST_TEST_JOBS"]])
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_toolbox, _env_docker, _env_network, _env_uv_cache, ["CST_TEST_JOBS"]])
 			}]
 			timeout: "50m"
 			script: {file: "scripts/test-all.sh"}
