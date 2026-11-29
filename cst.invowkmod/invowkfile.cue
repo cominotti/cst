@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 default_shell: "/bin/bash"
 workdir: ".."
+invowk_version: ">=0.19.0"
 
 depends_on: {
 	tools: [
@@ -21,6 +22,7 @@ cmds: [
 				{alternatives: ["shellcheck", "toolbox"]},
 				{alternatives: ["uv"]},
 			]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -45,6 +47,7 @@ cmds: [
 		description: "Apply ruff's safe fixes (ruff check --fix), then format every Python file (ruff format), through uv (tests/uv-dev)"
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -61,6 +64,9 @@ cmds: [
 		name:        "test unit"
 		category:    "test"
 		description: "Run all unit tests in parallel across CPU cores (with a socket as stdin, see tests/run_unit.py) without generating __pycache__"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		flags: [
 			{name: "jobs", type: "int", default_value: "0", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
 		]
@@ -79,6 +85,9 @@ cmds: [
 		name:        "test arch"
 		category:    "test"
 		description: "Run the static gate modules only (tests/run_unit.py --gates: architecture, budgets, entry points, manifest, Python and shell lists, docs)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
@@ -89,6 +98,9 @@ cmds: [
 		name:        "test affected"
 		category:    "test"
 		description: "Run only the unit test modules statically affected by changes (plus static gates; falls back to the full suite for cst_core or shared files), then the affected tests/mbt modules (invowk cmd test mbt --affected, only when there are some)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		flags: [
 			{name: "base", description: "Git ref to diff against (default: merge-base with main, or HEAD)"},
 			{name: "list", type: "bool", default_value: "false", description: "List selected modules without running tests"},
@@ -120,6 +132,9 @@ cmds: [
 		name:        "test module"
 		category:    "test"
 		description: "Run one unit test module, class or method through tests/run_unit.py (so the socket-stdin gate still applies)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		args: [
 			{name: "name", description: "A unittest name, e.g. vm.tests.test_vm or vm.tests.test_vm.PartsTest.test_disks_nvram_tpm", required: true},
 		]
@@ -141,7 +156,10 @@ cmds: [
 				{alternatives: ["invowk"]},
 				{alternatives: ["git"]},
 			]
-			capabilities: [{alternatives: ["tty"]}]
+			capabilities: [
+				{alternatives: ["tty"]},
+				{alternatives: ["unprivileged"]},
+			]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -163,6 +181,9 @@ cmds: [
 		name:        "test docs"
 		category:    "test"
 		description: "Run the docs gate alone (tests/test_docs.py: links and anchors, the AGENTS.md index, skills and rules)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
@@ -173,6 +194,9 @@ cmds: [
 		name:        "test license"
 		category:    "test"
 		description: "Run the license header gate alone (tests/test_license_headers.py: the SPDX line in every file, the exemptions, LICENSE's notice)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
@@ -183,6 +207,9 @@ cmds: [
 		name:        "fix license"
 		category:    "check"
 		description: "List the files that lack the SPDX license header (dry run); with --apply, insert it (tests/license_headers.py; a second run changes nothing)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		flags: [
 			{name: "apply", type: "bool", default_value: "false", description: "Insert the header instead of only listing the files"},
 		]
@@ -204,6 +231,7 @@ cmds: [
 		description: "List the budget, ceiling and allow-list entries the code is below (dry run); with --apply, lower them to the measured values (tests/fix_budgets.py; never raises or adds an entry; RUFF_BUDGETS is measured through uv)"
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		flags: [
 			{name: "apply", type: "bool", default_value: "false", description: "Rewrite the tables instead of only listing the entries"},
@@ -226,6 +254,7 @@ cmds: [
 		description: "Run bash -n and shellcheck on every shell file of the checkout (the list tests/shell_files.py prints)"
 		depends_on: {
 			tools: [{alternatives: ["shellcheck", "toolbox"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -257,6 +286,7 @@ cmds: [
 		description: "Run ruff's linter (the rules in pyproject.toml), its format check and the ruff budgets (tests/ruff_budget.py) on every Python file, through uv (tests/uv-dev)"
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -275,6 +305,7 @@ cmds: [
 		description: "Run ty on the ty gate list and ruff's annotation rules (ANN) on every Python file, through uv (tests/uv-dev)"
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -295,6 +326,7 @@ cmds: [
 		description: "Run zizmor offline on the workflows, the actions and dependabot.yml of .github, with the exceptions in .github/zizmor.yml (a file it cannot read fails), through uv (tests/uv-dev)"
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -312,6 +344,7 @@ cmds: [
 		]
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -366,6 +399,7 @@ cmds: [
 		]
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -432,6 +466,7 @@ cmds: [
 				{alternatives: ["bwrap"]},
 				{alternatives: ["git"]},
 			]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -466,6 +501,7 @@ cmds: [
 				{alternatives: ["java"]},
 				{alternatives: ["curl"]},
 			]
+			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
@@ -606,7 +642,10 @@ cmds: [
 				{alternatives: ["shellcheck", "toolbox"]},
 				{alternatives: ["uv"]},
 			]
-			capabilities: [{alternatives: ["containers"]}]
+			capabilities: [
+				{alternatives: ["containers"]},
+				{alternatives: ["unprivileged"]},
+			]
 			filepaths: [{alternatives: ["/dev/loop-control"]}]
 		}
 		flags: [
@@ -738,7 +777,7 @@ cmds: [
 		category:    "ci"
 		description: "Print the archive and binary SHA256 pins for .github/actions/setup-invowk (downloads to a temp dir; verifies cosign)"
 		args: [
-			{name: "version", description: "Exact invowk release tag, e.g. v0.18.0", required: true},
+			{name: "version", description: "Exact invowk release tag, e.g. v0.19.0", required: true},
 		]
 		flags: [
 			{name: "skip_cosign", type: "bool", default_value: "false", description: "Skip the cosign check of checksums.txt when cosign is not installed (prints a warning; do not commit pins made this way unchecked)"},
@@ -757,71 +796,61 @@ cmds: [
 	{
 		name:        "cst doctor"
 		category:    "cst"
-		description: "Run cst read-only workstation doctor"
-		flags: [
-			{name: "brief", type: "bool", default_value: "false", description: "Compact summary output"},
-		]
+		description: "Run cst read-only workstation doctor (all flags passed through to ./cst doctor)"
+		passthrough: true
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			script: {content: """
-				set -euo pipefail
-				if [[ "${INVOWK_FLAG_BRIEF:-false}" == "true" ]]; then
-					exec ./cst doctor --brief
-				fi
-				exec ./cst doctor
+				exec ./cst doctor "$@"
 				"""}
 		}]
 	},
 	{
 		name:        "cst status"
 		category:    "cst"
-		description: "Show consolidated read-only status across cst modules"
+		description: "Show consolidated read-only status across cst modules (all flags passed through to ./cst status)"
+		passthrough: true
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
-			script: {content: "exec ./cst status"}
+			script: {content: """
+				exec ./cst status "$@"
+				"""}
 		}]
 	},
 	{
 		name:        "cst perf"
 		category:    "cst"
-		description: "Run cst read-only responsiveness snapshot and bottleneck diagnosis (./cst perf)"
-		flags: [
-			{name: "axis", description: "One or more axes: memory, cpu, io, gpu (repeatable or comma-separated)"},
-			{name: "compact", type: "bool", default_value: "false", description: "One-screen verdict + findings summary (no raw metric tables)"},
-			{name: "json", type: "bool", default_value: "false", description: "Emit machine-readable JSON report"},
-		]
+		description: "Run cst read-only responsiveness snapshot and bottleneck diagnosis (all flags passed through to ./cst perf)"
+		passthrough: true
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			script: {content: """
-				set -euo pipefail
-				args=()
-				[[ -n "${INVOWK_FLAG_AXIS:-}" ]] && args+=(--axis "${INVOWK_FLAG_AXIS}")
-				[[ "${INVOWK_FLAG_COMPACT:-false}" == "true" ]] && args+=(--compact)
-				[[ "${INVOWK_FLAG_JSON:-false}" == "true" ]] && args+=(--json)
-				exec ./cst perf "${args[@]}"
+				exec ./cst perf "$@"
 				"""}
 		}]
 	},
 	{
 		name:        "cst sync plan"
 		category:    "cst"
-		description: "Dry-run refresh plan for installed CST components (./cst sync plan; read-only)"
-		flags: [
-			{name: "include_risky", type: "bool", default_value: "false", description: "Also include components marked precautionary"},
-			{name: "overwrite_modified", type: "bool", default_value: "false", description: "Also include components whose installed file differs on disk"},
-		]
+		description: "Dry-run refresh plan for installed CST components (./cst sync plan; read-only; all flags passed through)"
+		passthrough: true
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			script: {content: """
-				set -euo pipefail
-				args=(plan)
-				[[ "${INVOWK_FLAG_INCLUDE_RISKY:-false}" == "true" ]] && args+=(--include-risky)
-				[[ "${INVOWK_FLAG_OVERWRITE_MODIFIED:-false}" == "true" ]] && args+=(--overwrite-modified)
-				exec ./cst sync "${args[@]}"
+				exec ./cst sync plan "$@"
 				"""}
 		}]
 	},

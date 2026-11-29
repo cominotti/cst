@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from typing import TypedDict, override
+from typing import ClassVar, Final, TypedDict, override
 import unittest
 
 from tests.repo_files import REPO
-from tests.test_workflow_audit import CI, INVOWKFILE, task_script
+from tests.test_workflow_audit import CI, INVOWKFILE, task_block, task_script
 
 _STUB_SCRIPT = """#!/usr/bin/env python3
 import json
@@ -43,6 +43,91 @@ class _StubCall(TypedDict):
     exe: str
     argv: list[str]
     stdin: str | None
+
+
+_INVOWK_MIN_VERSION: Final = "0.19.0"
+_SETUP_INVOWK_ACTION: Final = ".github/actions/setup-invowk/action.yml"
+_INVOWKMOD_CUE: Final = "cst.invowkmod/invowkmod.cue"
+
+_PASSTHROUGH_CST_TASKS: Final[tuple[str, ...]] = (
+    "cst doctor",
+    "cst status",
+    "cst perf",
+    "cst sync plan",
+)
+
+_UNPRIVILEGED_TASKS: Final[tuple[str, ...]] = (
+    "check",
+    "fmt",
+    "test unit",
+    "test arch",
+    "test affected",
+    "test module",
+    "test pick",
+    "test docs",
+    "test license",
+    "fix license",
+    "fix budgets",
+    "test lint",
+    "test pylint",
+    "test types",
+    "test workflows",
+    "test coverage",
+    "test mbt",
+    "test mutation",
+    "test quint",
+    "test all",
+    "cst doctor",
+    "cst perf",
+    "cst sync plan",
+)
+
+_UNRESTRICTED_TASKS: Final[tuple[str, ...]] = (
+    "ci audit",
+    "ci uv-audit",
+    "ci fast-gates",
+    "ci pin-invowk",
+    "test e2e tier1",
+    "test e2e pick",
+    "test e2e tier2",
+    "cst status",
+)
+
+_TASK_NAME_RE: Final = re.compile(r'^\t\tname:\s*"([^"]+)"\s*$', re.MULTILINE)
+_STANDALONE_UNPRIVILEGED_RE: Final = re.compile(r'\{\s*alternatives:\s*\[\s*"unprivileged"\s*\]\s*,?\s*\}')
+
+
+def _task_header_lines(cue: str, name: str) -> str:
+    """Return uncommented lines of a task block before its top-level implementations key."""
+    block = task_block(cue, name)
+    assert block is not None, f"missing task {name!r} in {INVOWKFILE}"
+    parts = re.split(r"^\t\timplementations:\s*", block, maxsplit=1, flags=re.MULTILINE)
+    assert len(parts) == 2, f"missing implementations block in task {name!r}"
+    return "\n".join(line for line in parts[0].splitlines() if not line.lstrip().startswith("//"))
+
+
+def _capabilities_block(header: str) -> str:
+    """Return the bracketed `capabilities: [...]` slice of a task header, or empty string."""
+    match = re.search(r"^\s*capabilities:\s*\[", header, re.MULTILINE)
+    if match is None:
+        return ""
+    start = match.end() - 1
+    depth = 0
+    for idx in range(start, len(header)):
+        ch = header[idx]
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return header[start : idx + 1]
+    raise AssertionError(f"unclosed capabilities list in task header: {header!r}")
+
+
+def _parse_semver(text: str) -> tuple[int, int, int]:
+    parts = text.split(".")
+    assert len(parts) == 3, f"expected X.Y.Z SemVer, got {text!r}"
+    return int(parts[0]), int(parts[1]), int(parts[2])
 
 
 def _load_task(name: str) -> str:
@@ -164,6 +249,13 @@ class FastGatesTaskTest(unittest.TestCase):
 
 
 class CstWrapperAndPickerTasksTest(unittest.TestCase):
+    _cue_text: ClassVar[str]
+
+    @classmethod
+    @override
+    def setUpClass(cls) -> None:
+        cls._cue_text = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+
     @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(prefix="cst-picker-tasks-test-")
@@ -188,9 +280,11 @@ class CstWrapperAndPickerTasksTest(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def _run_named(self, name: str, **env: str) -> list[_StubCall]:
+    def _run_named(self, name: str, *args: str, **env: str) -> list[_StubCall]:
         if self.log_path.exists():
             self.log_path.unlink()
+        script = task_script(self._cue_text, name)
+        assert script is not None, f"missing task {name!r} in {INVOWKFILE}"
         proc_env = {
             "PATH": f"{self.bin_dir}:/usr/bin:/bin",
             "HOME": str(self.root),
@@ -198,7 +292,7 @@ class CstWrapperAndPickerTasksTest(unittest.TestCase):
             **env,
         }
         proc = subprocess.run(
-            ["bash", "-c", _load_task(name)],
+            ["bash", "-c", script, "invowk-task", *args],
             cwd=self.repo,
             env=proc_env,
             capture_output=True,
@@ -210,24 +304,27 @@ class CstWrapperAndPickerTasksTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return _read_calls(self.log_path)
 
-    def test_cst_perf_flags(self) -> None:
+    def test_cst_passthrough_wrappers_forward_args_verbatim(self) -> None:
+        self.assertEqual([c["argv"] for c in self._run_named("cst doctor")], [["doctor"]])
+        self.assertEqual(
+            [c["argv"] for c in self._run_named("cst doctor", "--", "--brief", "--help")],
+            [["doctor", "--", "--brief", "--help"]],
+        )
+        self.assertEqual([c["argv"] for c in self._run_named("cst status")], [["status"]])
+        self.assertEqual(
+            [c["argv"] for c in self._run_named("cst status", "--unknown", "with space", "")],
+            [["status", "--unknown", "with space", ""]],
+        )
         self.assertEqual([c["argv"] for c in self._run_named("cst perf")], [["perf"]])
-        calls = self._run_named(
-            "cst perf",
-            INVOWK_FLAG_AXIS="memory,io",
-            INVOWK_FLAG_COMPACT="true",
-            INVOWK_FLAG_JSON="true",
+        self.assertEqual(
+            [c["argv"] for c in self._run_named("cst perf", "--axis", "memory,io", "--compact", "--json")],
+            [["perf", "--axis", "memory,io", "--compact", "--json"]],
         )
-        self.assertEqual([c["argv"] for c in calls], [["perf", "--axis", "memory,io", "--compact", "--json"]])
-
-    def test_cst_sync_plan_flags(self) -> None:
         self.assertEqual([c["argv"] for c in self._run_named("cst sync plan")], [["sync", "plan"]])
-        calls = self._run_named(
-            "cst sync plan",
-            INVOWK_FLAG_INCLUDE_RISKY="true",
-            INVOWK_FLAG_OVERWRITE_MODIFIED="true",
+        self.assertEqual(
+            [c["argv"] for c in self._run_named("cst sync plan", "--include-risky", "--overwrite-modified", "--help")],
+            [["sync", "plan", "--include-risky", "--overwrite-modified", "--help"]],
         )
-        self.assertEqual([c["argv"] for c in calls], [["sync", "plan", "--include-risky", "--overwrite-modified"]])
 
     def test_test_pick_runs_selected_module_and_exits_zero_on_cancel(self) -> None:
         git_files = "vm/tests/test_vm.py\nbtrfs/tests/test_cache.py\n"
@@ -263,6 +360,57 @@ class CstWrapperAndPickerTasksTest(unittest.TestCase):
 
         cancelled = self._run_named("test e2e pick", CST_TUI_RC="1")
         self.assertEqual(len(cancelled), 1)
+
+
+class InvowkModulePolicyTest(unittest.TestCase):
+    def test_invowk_version_matches_setup_action(self) -> None:
+        invowkmod_text = (Path(REPO) / _INVOWKMOD_CUE).read_text(encoding="utf-8")
+        invowkfile_text = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        action_text = (Path(REPO) / _SETUP_INVOWK_ACTION).read_text(encoding="utf-8")
+
+        ver_re = re.compile(r'^invowk_version:\s*">=(\d+\.\d+\.\d+)"\s*$', re.MULTILINE)
+        mod_match = ver_re.search(invowkmod_text)
+        file_match = ver_re.search(invowkfile_text)
+        default_match = re.search(r"^\s+default:\s*'v(\d+\.\d+\.\d+)'\s*$", action_text, re.MULTILINE)
+
+        self.assertIsNotNone(mod_match, f"missing invowk_version in {_INVOWKMOD_CUE}")
+        self.assertIsNotNone(file_match, f"missing invowk_version in {INVOWKFILE}")
+        self.assertIsNotNone(default_match, f"missing default version in {_SETUP_INVOWK_ACTION}")
+        assert mod_match is not None and file_match is not None and default_match is not None
+
+        mod_ver = mod_match.group(1)
+        file_ver = file_match.group(1)
+        action_ver = default_match.group(1)
+
+        self.assertEqual(mod_ver, file_ver)
+        self.assertGreaterEqual(_parse_semver(mod_ver), _parse_semver(_INVOWK_MIN_VERSION))
+        self.assertGreaterEqual(_parse_semver(action_ver), _parse_semver(mod_ver))
+        self.assertIn(f"v{action_ver}/amd64)", action_text)
+        self.assertIn(f"v{action_ver}/arm64)", action_text)
+
+    def test_cst_wrappers_use_passthrough_without_flags_or_args(self) -> None:
+        cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        for task_name in _PASSTHROUGH_CST_TASKS:
+            with self.subTest(task=task_name):
+                header = _task_header_lines(cue, task_name)
+                self.assertRegex(header, re.compile(r"^\s*passthrough:\s*true\s*$", re.MULTILINE), msg=task_name)
+                self.assertNotRegex(header, re.compile(r"^\s*(?:flags|args)\s*:", re.MULTILINE), msg=task_name)
+
+    def test_every_task_has_explicit_privilege_policy(self) -> None:
+        cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        all_tasks = _TASK_NAME_RE.findall(cue)
+        self.assertEqual(len(all_tasks), len(set(all_tasks)), "duplicate task names in invowkfile.cue")
+        self.assertEqual(set(_UNPRIVILEGED_TASKS) & set(_UNRESTRICTED_TASKS), set())
+        self.assertEqual(set(all_tasks), set(_UNPRIVILEGED_TASKS) | set(_UNRESTRICTED_TASKS))
+
+        for task_name in _UNPRIVILEGED_TASKS:
+            with self.subTest(task=task_name, policy="unprivileged"):
+                caps = _capabilities_block(_task_header_lines(cue, task_name))
+                self.assertRegex(caps, _STANDALONE_UNPRIVILEGED_RE, msg=task_name)
+        for task_name in _UNRESTRICTED_TASKS:
+            with self.subTest(task=task_name, policy="unrestricted"):
+                header = _task_header_lines(cue, task_name)
+                self.assertNotIn("unprivileged", header, msg=task_name)
 
 
 if __name__ == "__main__":
