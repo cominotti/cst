@@ -62,13 +62,32 @@ shared files, and then runs the affected `tests/mbt` modules (see
 terminal, `invowk cmd test pick` filters unit test modules (`invowk tui filter`)
 and `invowk cmd test e2e pick` picks Tier 1 E2E tags (`invowk tui choose --no-limit`).
 `invowk cmd cst perf` and `invowk cmd cst sync plan` expose the read-only
-`./cst perf` and `./cst sync plan` checks alongside `cst doctor` and `cst status`.
+`./cst perf` and `./cst sync plan` checks alongside `cst doctor` and `cst status`
+using `passthrough: true`, so native flags (`--brief`, `--axis`, `--compact`,
+`--json`, `--include-risky`, `--overwrite-modified`, and `--help` where the
+underlying subcommand accepts it — `./cst status` takes no arguments) pass
+straight through without underscore translation; place any `--ivk-*` flag
+before the command name (`invowk cmd --ivk-dry-run cst doctor --brief`).
 
-From invowk `v0.17.0` onward, usage errors (such as a mistyped task or flag)
-exit `2`, and `INVOWK_NO_CWD=1` / `--ivk-no-cwd` (paired with `INVOWK_CONFIG`
-pointing at a user config that `includes` `cst.invowkmod`) allows invoking the
-module from another directory without discovering `./invowkfile.cue` or
-`./config.cue` from the current directory.
+`cst.invowkmod` requires `invowk` `v0.19.0` or newer (`invowk_version: ">=0.19.0"`
+in [cst.invowkmod/invowkmod.cue](../cst.invowkmod/invowkmod.cue) and
+[cst.invowkmod/invowkfile.cue](../cst.invowkmod/invowkfile.cue)):
+- usage errors exit `2`, and `INVOWK_NO_CWD=1` / `--ivk-no-cwd` (paired with
+  `INVOWK_CONFIG` pointing at a user config that `includes` `cst.invowkmod`)
+  allows invoking the module from another directory without discovering
+  `./invowkfile.cue` or `./config.cue` from the current directory;
+- non-TTY and `NO_COLOR` runs emit plain text without ANSI escapes, and
+  commands returning a non-zero exit status (such as `cst doctor` or `cst perf`
+  exiting `1` on `WARN`/`ATTENTION`) forward that status without an extra
+  error banner;
+- `SIGTERM` and `SIGHUP` forward termination and clean up child process groups,
+  temporary scripts, and ephemeral containers;
+- the local check, format, fix, unit/MBT/mutation/Quint test, `test all`, and
+  read-only `cst doctor`/`cst perf`/`cst sync plan` tasks declare
+  `capabilities: [{alternatives: ["unprivileged"]}]` so accidental root runs
+  fail preflight (while `ci audit`, `ci uv-audit`, `ci fast-gates`,
+  `ci pin-invowk`, `cst status`, and the standalone `test e2e *` tasks remain
+  unrestricted so CI/nightly root steps keep working).
 
 ## Test performance on a workstation
 
