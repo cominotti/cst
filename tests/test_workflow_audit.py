@@ -213,10 +213,34 @@ def inline_ignores(repo: str, files: Iterable[str]) -> list[str]:
     return out
 
 
-_SCRIPT_FILE_RE = re.compile(
-    r'script:\s*\{(?:(?!\}).)*?\bfile:\s*"([^"]+)"(?:(?!\}).)*?\}',
-    re.DOTALL,
-)
+_SCRIPT_KEY_RE = re.compile(r"\bscript\s*:\s*\{")
+_SCRIPT_FIELD_RE = re.compile(r"\b(content|file)\s*:")
+_CUE_STRING_RE = re.compile(r'\s*(?:"""(?P<long>.*?)"""|"(?P<short>(?:[^"\\]|\\.)*)")', re.DOTALL)
+
+
+def _brace_end(code: str, open_pos: int) -> int | None:
+    """Return index right after the matching `}` for `{` at `open_pos` in blanked CUE `code`."""
+    depth = 0
+    for idx in range(open_pos, len(code)):
+        ch = code[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return idx + 1
+    return None
+
+
+def _script_structs(text: str) -> list[tuple[str, str]]:
+    """Return `(raw_slice, code_slice)` for real CUE `script: { ... }` blocks (comments/strings ignored)."""
+    code = _code_only(text)
+    out: list[tuple[str, str]] = []
+    for match in _SCRIPT_KEY_RE.finditer(code):
+        end = _brace_end(code, match.end() - 1)
+        if end is not None:
+            out.append((text[match.start() : end], code[match.start() : end]))
+    return out
 
 
 def _resolve_module_script(repo_root: str | os.PathLike[str], rel: str) -> Path | None:
@@ -234,7 +258,17 @@ def _resolve_module_script(repo_root: str | os.PathLike[str], rel: str) -> Path 
 
 def module_script_files(cue: str) -> set[str]:
     """Return repo-relative `cst.invowkmod/<rel>` paths referenced via `script: {file: ...}` in `cue`."""
-    return {f"{INVOWKMOD_DIR}/{m.group(1)}" for m in _SCRIPT_FILE_RE.finditer(cue)}
+    refs: set[str] = set()
+    for raw_slice, code_slice in _script_structs(cue):
+        for field in _SCRIPT_FIELD_RE.finditer(code_slice):
+            if field.group(1) != "file":
+                continue
+            lit = _CUE_STRING_RE.match(raw_slice, field.end())
+            if lit is not None:
+                val = group_or_none(lit, "short")
+                if val is not None:
+                    refs.add(f"{INVOWKMOD_DIR}/{val}")
+    return refs
 
 
 def task_script(cue: str, name: str, *, repo: str | os.PathLike[str] | None = None) -> str | None:
@@ -246,26 +280,23 @@ def task_script(cue: str, name: str, *, repo: str | os.PathLike[str] | None = No
     block = task_block(cue, name)
     if block is None:
         return None
-    found = re.search(
-        r"script:\s*\{\s*(?:[^{}]*?\bcontent:\s*"
-        r'(?:"""(?P<long>.*?)"""|"(?P<short>(?:[^"\\]|\\.)*)")'
-        r'|[^{}]*?\bfile:\s*"(?P<file>[^"]+)")',
-        block,
-        re.DOTALL,
-    )
-    if found is None:
-        return None
-    long = group_or_none(found, "long")
-    if long is not None:
-        return long
-    short = group_or_none(found, "short")
-    if short is not None:
-        return short
-    rel = group_or_none(found, "file")
-    if rel is None:
-        return None
-    path = _resolve_module_script(REPO if repo is None else repo, rel)
-    return None if path is None else path.read_text(encoding="utf-8")
+    code_block = _code_only(block)
+    impl_match = re.search(r"\bimplementations\s*:", code_block)
+    target = block[impl_match.end() :] if impl_match is not None else block
+    for raw_slice, code_slice in _script_structs(target):
+        for field in _SCRIPT_FIELD_RE.finditer(code_slice):
+            kind = field.group(1)
+            lit = _CUE_STRING_RE.match(raw_slice, field.end())
+            if lit is None:
+                continue
+            if kind == "content":
+                long = group_or_none(lit, "long")
+                return long if long is not None else group_or_none(lit, "short")
+            rel = group_or_none(lit, "short")
+            if rel is not None:
+                path = _resolve_module_script(REPO if repo is None else repo, rel)
+                return None if path is None else path.read_text(encoding="utf-8")
+    return None
 
 
 def task_problems(cue: str) -> list[str]:
@@ -1255,6 +1286,12 @@ class WorkflowAuditTest(unittest.TestCase):
                 '\t{\n\t\tname: "abs"\n\t\timplementations: [{script: {file: "/etc/passwd"}}]\n\t},\n'
                 '\t{\n\t\tname: "missing"\n\t\timplementations: [{script: {file: "scripts/missing.sh"}}]\n\t},\n'
                 '\t{\n\t\tname: "inline"\n\t\timplementations: [{script: {content: "echo hi"}}]\n\t},\n'
+                '\t{\n\t\tname: "commented"\n\t\t// script: {file: "scripts/old.sh"}\n'
+                '\t\tdepends_on: {custom_checks: [{name: "c", script: {content: "true"}}]}\n'
+                '\t\timplementations: [{script: {content: """\n'
+                '\t\t\t# file: "scripts/ghost.sh"\n'
+                '\t\t\techo "${HOME}"\n'
+                '\t\t\t"""}}]\n\t},\n'
                 "]\n"
             )
             self.assertEqual(task_script(cue, "demo", repo=tmp), "#!/usr/bin/env bash\necho demo\n")
@@ -1263,6 +1300,7 @@ class WorkflowAuditTest(unittest.TestCase):
             self.assertIsNone(task_script(cue, "abs", repo=tmp))
             self.assertIsNone(task_script(cue, "missing", repo=tmp))
             self.assertEqual(task_script(cue, "inline", repo=tmp), "echo hi")
+            self.assertIn('echo "${HOME}"', task_script(cue, "commented", repo=tmp) or "")
             self.assertEqual(
                 module_script_files(cue),
                 {

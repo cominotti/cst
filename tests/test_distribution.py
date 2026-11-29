@@ -203,7 +203,11 @@ def invowk_script_problems(cue: str, files: Sequence[str], repo: str = REPO) -> 
         if not rel or rel.startswith("/"):
             problems.append(f"{INVOWKFILE}: script file {rel!r} must be a relative path under scripts/")
             continue
-        candidate = (mod_root / rel).resolve()
+        raw_candidate = mod_root / rel
+        if raw_candidate.is_symlink():
+            problems.append(f"{INVOWKFILE}: script file {rel!r} must not be a symlink")
+            continue
+        candidate = raw_candidate.resolve()
         try:
             rel_to_scripts = candidate.relative_to(scripts_root)
         except ValueError:
@@ -438,9 +442,11 @@ class DistributionGateTest(unittest.TestCase):
         scripts_dir.mkdir(parents=True)
         (scripts_dir / "ok.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
         (scripts_dir / "orphan.sh").write_text("#!/usr/bin/env bash\necho orphan\n", encoding="utf-8")
+        (scripts_dir / "alias.sh").symlink_to("ok.sh")
         cue = (
             "cmds: [\n"
             '\t{name: "ok", implementations: [{script: {file: "scripts/ok.sh"}}]},\n'
+            '\t{name: "alias", implementations: [{script: {file: "scripts/alias.sh"}}]},\n'
             '\t{name: "missing", implementations: [{script: {file: "scripts/missing.sh"}}]},\n'
             '\t{name: "escape", implementations: [{script: {file: "../escape.sh"}}]},\n'
             '\t{name: "abs", implementations: [{script: {file: "/tmp/abs.sh"}}]},\n'
@@ -452,7 +458,8 @@ class DistributionGateTest(unittest.TestCase):
             repo=tmp,
         )
         self.assertEqual(valid, {f"{_INVOWK_SCRIPTS_PREFIX}ok.sh"})
-        self.assertEqual(len(problems), 4, problems)
+        self.assertEqual(len(problems), 5, problems)
+        self.assertTrue(any("must not be a symlink" in p for p in problems), problems)
         self.assertTrue(any("scripts/missing.sh does not exist" in p for p in problems), problems)
         self.assertTrue(any("escapes" in p for p in problems), problems)
         self.assertTrue(any("must be a relative path" in p for p in problems), problems)
