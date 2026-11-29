@@ -454,22 +454,27 @@ What the wrapper does for each compiler call (`rustc-wrapper <compiler>
     from a toolbox, `systemd-run --user --slice=user-NAME.slice`, a
     `run-*` job) no longer keeps its compiles through sccache in that box:
     they run in `cst-sccache-host.scope`, like every other host compile;
-  - a lock file next to the socket (`<socket>.lock`) makes the compiles
+  - a lock file next to the socket (`<socket>.cst.lock`) makes the compiles
     that cargo starts at once start one server, and the others wait until
-    it listens (up to 15 seconds, then they go on as below);
+    it listens (up to 15 seconds, then they go on as below). CST uses its own
+    suffix so it never collides with sccache's internal `<socket>.lock`
+    (which `sccache >= 0.18` flocks during Unix socket startup);
   - each later compile only checks that the scope's folder in
     `/sys/fs/cgroup` and the socket exist, with shell builtins (no program
     is run, no bus call). The socket is removed before each start, so the
     two together mean a server has started in the scope;
-  - a start that fails (systemd refuses the scope, or no server listens in
-    it afterwards) is written down in `<socket>.failed` (the seconds since
-    boot). For 10 minutes after it, compiles try no start, again with shell
-    builtins only, and use the server that the client started instead; then
-    one compile tries again (and removes that server's socket first, so the
-    client starts at most one more server in 10 minutes while the start
-    keeps failing). Without the pause, every compile would take the lock,
-    run `systemd-run`, and remove the socket of the server the compile
-    before it had started;
+  - a start that fails (systemd refuses the scope, `systemd-run` /
+    `--start-server` exits non-zero, or no server listens in it afterwards) is
+    written down in `<socket>.failed` (the seconds since boot). For 10 minutes
+    after it, compiles try no start, again with shell builtins only, and use
+    the server that the client started instead; then one compile tries again
+    (and removes that server's socket first, so the client starts at most one
+    more server in 10 minutes while the start keeps failing). Without the
+    pause, every compile would take the lock, run `systemd-run`, and remove
+    the socket of the server the compile before it had started. Upgrading or
+    rewriting the wrapper with `cst toolchains config apply` clears stale
+    `<socket>.failed` markers so the next compile retries immediately (an
+    unchanged `config apply` leaves them alone);
   - `systemctl --user status cst-sccache-<toolbox name>.scope` shows the
     server. The scope goes away when the server stops.
 

@@ -1201,6 +1201,44 @@ class SccacheConfigTest(RulesBase):
         _rc, _out = self.run_main("config", "apply", "--no-sccache")
         self.assertEqual(self.cfg(), before)
 
+    def test_config_apply_clears_stale_sccache_failed_markers_only_when_wrapper_rewritten(self) -> None:
+        run = os.path.join(self.tmp, "run")
+        cache_run = os.path.join(self.home, ".cache/sccache/run")
+        os.makedirs(run)
+        os.makedirs(cache_run)
+        os.environ["XDG_RUNTIME_DIR"] = run
+
+        xdg_failed = os.path.join(run, "cst-sccache-hypatia-f45.sock.failed")
+        cache_failed = os.path.join(cache_run, "cst-sccache-host.sock.failed")
+        unrelated = os.path.join(run, "other.failed")
+        link_target = os.path.join(self.tmp, "link-target")
+        symlink_failed = os.path.join(run, "cst-sccache-link.sock.failed")
+        for p, text in (
+            (xdg_failed, "1000\n"),
+            (cache_failed, "1000\n"),
+            (unrelated, "keep\n"),
+            (link_target, "keep-target\n"),
+        ):
+            with open(p, "w") as f:
+                f.write(text)
+        os.symlink(link_target, symlink_failed)
+
+        # First apply writes the wrapper -> stale regular cst-sccache-*.sock.failed files are cleared.
+        rc, out = self.run_main("config", "apply", "--sccache")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.lexists(xdg_failed))
+        self.assertFalse(os.path.lexists(cache_failed))
+        self.assertTrue(os.path.isfile(unrelated))
+        self.assertTrue(os.path.islink(symlink_failed))
+        self.assertTrue(os.path.isfile(link_target))
+
+        # Second idempotent apply leaves the wrapper unchanged -> a genuine .failed marker stays.
+        with open(xdg_failed, "w") as f:
+            f.write("2000\n")
+        rc, out = self.run_main("config", "apply", "--sccache")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.isfile(xdg_failed))
+
     def test_removal_of_csts_own_build_table(self) -> None:
         # Only the sccache step (config apply would add build-dir's [build] first).
         self.write_cargo_config("[net]\noffline = true\n")
@@ -2027,14 +2065,16 @@ class RustcWrapperTest(unittest.TestCase):
         manager_socket: bool = True,
         start_fails: bool = False,
         start_delay: str = "0",
+        start_exit: int = 0,
     ) -> None:
         """A user manager above the compile: /proc/self/cgroup, the manager's
         folder in the cgroup tree, the manager's socket (what systemd-run
         --user connects to), a fake systemd-run that makes
         the scope's folder and runs the command (as the real one: the folder
         exists before the server listens), the real flock, and a fake sccache
-        whose --start-server logs how it was started, waits START_DELAY, then
-        leaves its socket."""
+        whose --start-server logs how it was started, locks <socket>.lock
+        with flock(2) as sccache >= 0.18 does, waits START_DELAY, then leaves
+        its socket."""
         with open(self.proc_cgroup, "w") as f:
             f.write(f"1:name=systemd:/x\n0::{cgroup}\n")
         self.manager_dir = self.cgroup_fs + self.MANAGER
@@ -2071,6 +2111,18 @@ class RustcWrapperTest(unittest.TestCase):
             'printf "sccache|uds=%s|tmp=%s|auto=%s|args=%s\\n" "${SCCACHE_SERVER_UDS-}" "${TMPDIR-unset}" "$auto" "$*" '
             f'>>"{self.log}"\n'
         )
+        start_py = os.path.join(self.tmp, "fake-start.py")
+        with open(start_py, "w") as f:
+            f.write(
+                "import fcntl, os, stat, sys, time\n"
+                'with open(sys.argv[1] + ".lock", "a+") as lockf:\n'
+                "    try:\n"
+                "        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                "    except BlockingIOError:\n"
+                "        sys.exit(42)\n"
+                f"    time.sleep({start_delay})\n"
+                "    os.mknod(sys.argv[1], stat.S_IFSOCK | 0o600)\n"
+            )
         self.fake(
             self.sccache,
             'if [ "${1:-}" = --start-server ]; then\n'
@@ -2079,11 +2131,13 @@ class RustcWrapperTest(unittest.TestCase):
             '    printf "start|uds=%s|tmp=%s|fd9=%s|in=%s|out=%s|err=%s|sock=%s\\n" "$SCCACHE_SERVER_UDS" '
             '"${TMPDIR-unset}" "$fd9" "$(readlink /proc/$$/fd/0)" "$(readlink /proc/$$/fd/1)" '
             f'"$(readlink /proc/$$/fd/2)" "$sock" >>"{self.log}"\n'
-            f"    sleep {start_delay}\n"
-            f"    {sys.executable} -I -c 'import os, stat, sys; os.mknod(sys.argv[1], stat.S_IFSOCK | 0o600)' "
-            '"$SCCACHE_SERVER_UDS"\n'
+            f'    {sys.executable} -I -B "{start_py}" "$SCCACHE_SERVER_UDS" || {{\n'
+            "        rc=$?\n"
+            f'        [ "$rc" -eq 42 ] && printf "start-lock-busy|uds=%s\\n" "$SCCACHE_SERVER_UDS" >>"{self.log}"\n'
+            "        exit 2\n"
+            "    }\n"
             '    echo "sccache: Starting the server..."; echo "sccache: Listening" >&2\n'
-            "    exit 0\n"
+            f"    exit {start_exit}\n"
             "fi\n" + compile_report + 'exec "$@"\n',
         )
         with open(self.containerenv, "w") as f:
@@ -2122,6 +2176,7 @@ class RustcWrapperTest(unittest.TestCase):
         self.assertEqual((sccache["uds"], sccache["tmp"], sccache["auto"]), (sock, "/tmp", "no"), sccache)
         self.assertTrue(os.path.isdir(self.scope_dir()))
         self.assertTrue(stat.S_ISSOCK(os.stat(sock).st_mode))
+        self.assertTrue(os.path.exists(sock + ".cst.lock"))
         self.assertTrue(os.path.exists(sock + ".lock"))
 
     def test_warm_compile_starts_nothing(self) -> None:
@@ -2145,7 +2200,7 @@ class RustcWrapperTest(unittest.TestCase):
             with self.subTest(text=text):
                 with open(self.proc_cgroup, "w") as f:
                     f.write(text)
-                for leftover in (sock, sock + ".lock"):
+                for leftover in (sock, sock + ".cst.lock", sock + ".lock"):
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(leftover)
                 shutil.rmtree(self.scope_dir(), ignore_errors=True)
@@ -2323,7 +2378,7 @@ class RustcWrapperTest(unittest.TestCase):
         # The shell's "cannot create" message would land among the compiler's
         # messages in cargo's output.
         self.user_manager()
-        os.mkdir(self.sock() + ".lock")
+        os.mkdir(self.sock() + ".cst.lock")
         assert self.sh is not None
         open(self.log, "w").close()
         r = subprocess.run(
@@ -2336,6 +2391,13 @@ class RustcWrapperTest(unittest.TestCase):
         )
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         self.assertEqual([c["who"] for c in self.calls()], ["sccache", "rustc"])
+
+    def test_start_server_nonzero_exit_records_failed_even_if_scope_and_socket_exist(self) -> None:
+        self.user_manager(start_exit=2)
+        calls = self.run_wrapper(self.rustc(), "x")
+        self.assertEqual([c["who"] for c in calls], ["systemd-run", "start", "sccache", "rustc"], calls)
+        with open(self.sock() + ".failed") as f:
+            self.assertEqual(f.read(), "1000\n")
 
     def test_warm_and_backing_off_compiles_fork_nothing(self) -> None:
         # With no process allowed to start (RLIMIT_NPROC 0), the wrapper must
