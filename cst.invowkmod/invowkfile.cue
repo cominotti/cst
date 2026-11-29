@@ -109,23 +109,7 @@ cmds: [
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
-			script: {content: """
-				set -euo pipefail
-				base=()
-				[[ -n "${INVOWK_FLAG_BASE:-}" ]] && base=(--base "${INVOWK_FLAG_BASE}")
-				if [[ "${INVOWK_FLAG_LIST:-false}" == "true" ]]; then
-					exec python3 -I -B tests/run_unit.py --list-affected "${base[@]}"
-				fi
-				jobs=()
-				[[ "${INVOWK_FLAG_JOBS:-0}" != "0" ]] && jobs=(--jobs "${INVOWK_FLAG_JOBS}")
-				python3 -I -B tests/run_unit.py -v --affected "${jobs[@]}" "${base[@]}"
-				# The tests/mbt modules need uv: asked for only when the change affects one, so a
-				# change that affects none runs without uv, as the unit tests do.
-				mbt="$(python3 -I -B tests/run_unit.py --list-affected-mbt "${base[@]}")"
-				if [[ -n "${mbt}" ]]; then
-					invowk cmd test mbt --affected "${jobs[@]}" "${base[@]}"
-				fi
-				"""}
+			script: {file: "scripts/test-affected.sh"}
 		}]
 	},
 	{
@@ -164,17 +148,7 @@ cmds: [
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
-			script: {content: """
-				set -euo pipefail
-				modules="$(git ls-files '*test_*.py' | sed 's|[.]py$||; s|/|.|g' | LC_ALL=C sort)"
-				if [[ -z "${modules}" ]]; then
-					echo "test pick: no unit test modules found" >&2
-					exit 1
-				fi
-				chosen="$(invowk tui filter --title "Pick a unit test module" --placeholder "Type to filter..." <<<"${modules}")" || exit 0
-				[[ -z "${chosen}" ]] && exit 0
-				exec invowk cmd test module "${chosen}"
-				"""}
+			script: {file: "scripts/test-pick.sh"}
 		}]
 	},
 	{
@@ -259,25 +233,7 @@ cmds: [
 		implementations: [{
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
-			script: {content: """
-				set -euo pipefail
-				# Derived from the repository (tests/test_distribution.py checks each
-				# one is a known kind), so a new script is linted without a list edit.
-				mapfile -t scripts < <(python3 -I -B tests/shell_files.py)
-				if [[ "${#scripts[@]}" -eq 0 ]]; then
-					echo "test lint: tests/shell_files.py found no shell file" >&2
-					exit 1
-				fi
-				# One file per bash -n: with several, bash parses the first and takes the rest as its arguments.
-				for script in "${scripts[@]}"; do
-					bash -n "${script}"
-				done
-				if command -v shellcheck >/dev/null 2>&1; then
-					shellcheck -S warning -x "${scripts[@]}"
-				else
-					toolbox run -c devbox shellcheck -S warning -x "${scripts[@]}"
-				fi
-				"""}
+			script: {file: "scripts/test-lint.sh"}
 		}]
 	},
 	{
@@ -350,37 +306,7 @@ cmds: [
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			timeout: "20m"
-			script: {content: """
-				set -euo pipefail
-				out="${INVOWK_FLAG_OUT-}"
-				if [[ -z "${out}" ]]; then
-					# The cache folder every dev tool uses (tests/xdg_cache.py); -I leaves the checkout off sys.path.
-					base="$(python3 -I -B -c 'import os, sys; sys.path.insert(0, os.getcwd()); from tests.xdg_cache import NO_CACHE_BASE, cache_base; base = cache_base(os.environ); print(base) if base else sys.exit(f"test coverage: {NO_CACHE_BASE}")')"
-					out="${base}/cst-coverage/$(date +%Y%m%d-%H%M%S)"
-				fi
-				if [[ "${out}" != /* ]]; then
-					echo "test coverage: --out must be an absolute path (outside the checkout)" >&2
-					exit 2
-				fi
-				repo="$(pwd -P)"
-				# Judged before anything is created: a refused folder is never made.
-				out="$(realpath -m -- "${out}")"
-				if [[ "${out}/" == "${repo}/"* ]]; then
-					echo "test coverage: ${out} is inside the checkout; give a folder outside it" >&2
-					exit 2
-				fi
-				mkdir -p "${out}"
-				# coverage runs the suite on uv's Python without -B: keep __pycache__ out of the checkout.
-				export PYTHONDONTWRITEBYTECODE=1
-				cov=(tests/uv-dev --group coverage coverage)
-				data="--data-file=${out}/coverage.data"
-				"${cov[@]}" run "${data}" tests/run_unit.py --jobs 1
-				"${cov[@]}" report "${data}" > "${out}/report.txt"
-				"${cov[@]}" json "${data}" -q -o "${out}/coverage.json"
-				"${cov[@]}" html "${data}" -q -d "${out}/html"
-				echo "test coverage: reports in ${out} (report.txt, coverage.json, html/index.html)"
-				python3 -I -B tests/coverage_floors.py "${out}/coverage.json" | tee "${out}/floors.txt"
-				"""}
+			script: {file: "scripts/test-coverage.sh"}
 		}]
 	},
 	{
@@ -405,43 +331,7 @@ cmds: [
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			timeout: "10m"
-			script: {content: """
-				set -euo pipefail
-				# Named mbt_*.py, not test_*.py: the unit suite's discovery (standard library only) never imports them.
-				mods=()
-				if [[ "${INVOWK_FLAG_AFFECTED:-false}" == "true" ]]; then
-					base=()
-					[[ -n "${INVOWK_FLAG_BASE:-}" ]] && base=(--base "${INVOWK_FLAG_BASE}")
-					# An assignment, not a process substitution: a git error stops the task (set -e).
-					listed="$(python3 -I -B tests/run_unit.py --list-affected-mbt "${base[@]}")"
-					if [[ -z "${listed}" ]]; then
-						echo "mbt: no module affected"
-						exit 0
-					fi
-					mapfile -t mods <<< "${listed}"
-				elif [[ -n "${INVOWK_FLAG_BASE:-}" ]]; then
-					echo "test mbt: --base needs --affected" >&2
-					exit 2
-				else
-					for f in tests/mbt/mbt_*.py; do
-						m="${f%.py}"
-						mods+=("${m//\//.}")
-					done
-				fi
-				profile="${INVOWK_FLAG_PROFILE:-${CST_MBT_PROFILE:-}}"
-				[[ -n "${profile}" ]] && export CST_MBT_PROFILE="${profile}"
-				[[ "${INVOWK_FLAG_EXAMPLES:-0}" != "0" ]] && export CST_MBT_EXAMPLES="${INVOWK_FLAG_EXAMPLES}"
-				seed="${INVOWK_FLAG_SEED:-${CST_MBT_SEED:-}}"
-				if [[ -z "${seed}" && "${profile}" == "nightly" ]]; then
-					# One seed for every worker, chosen and printed here, so a failure can be replayed.
-					seed="${SRANDOM}"
-					echo "mbt: profile nightly, seed ${seed} (replay: invowk cmd test mbt --profile nightly --seed ${seed})"
-				fi
-				[[ -n "${seed}" ]] && export CST_MBT_SEED="${seed}"
-				args=(-v)
-				[[ "${INVOWK_FLAG_JOBS:-0}" -gt 0 ]] && args+=(--jobs "${INVOWK_FLAG_JOBS}")
-				exec tests/uv-dev --group mbt python3 -I -B tests/run_unit.py "${args[@]}" "${mods[@]}"
-				"""}
+			script: {file: "scripts/test-mbt.sh"}
 		}]
 	},
 	{
@@ -539,22 +429,7 @@ cmds: [
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			timeout: "20m"
-			script: {content: """
-				set -euo pipefail
-				args=(--tier 1)
-				[[ "${INVOWK_FLAG_KEEP_LOGS:-false}" == "true" ]] && args+=(--keep-logs)
-				[[ "${INVOWK_FLAG_REBUILD:-false}" == "true" ]] && args+=(--rebuild)
-				[[ -n "${INVOWK_FLAG_MATCH:-}" ]] && args+=(--match "${INVOWK_FLAG_MATCH}")
-				[[ -n "${INVOWK_FLAG_TAG:-}" ]] && args+=(--tag "${INVOWK_FLAG_TAG}")
-				if [[ -n "${INVOWK_FLAG_SHARD:-}" ]]; then
-					args+=(--shard "${INVOWK_FLAG_SHARD}")
-					[[ "${INVOWK_FLAG_JOBS:-0}" != "0" ]] && args+=(--jobs "${INVOWK_FLAG_JOBS}")
-				else
-					args+=(--jobs "${INVOWK_FLAG_JOBS:-0}")
-				fi
-				[[ "${INVOWK_FLAG_LIST_TESTS:-false}" == "true" ]] && args+=(--list-tests)
-				python3 -I -B tests/e2e/run.py "${args[@]}"
-				"""}
+			script: {file: "scripts/test-e2e-tier1.sh"}
 		}]
 	},
 	{
@@ -580,27 +455,7 @@ cmds: [
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			timeout: "20m"
-			script: {content: """
-				set -euo pipefail
-				tags_list="$(
-					python3 -I -B tests/e2e/run.py --tier 1 --list-tests |
-						awk -F'[][]' 'NF >= 2 { n = split($2, a, ","); for (i = 1; i <= n; i++) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", a[i]); if (a[i] != "") print a[i] } }' |
-						LC_ALL=C sort -u
-				)"
-				if [[ -z "${tags_list}" ]]; then
-					echo "test e2e pick: no Tier 1 E2E tags found" >&2
-					exit 1
-				fi
-				mapfile -t tag_options <<<"${tags_list}"
-				chosen="$(invowk tui choose --no-limit --title "Pick Tier 1 E2E tag(s)" "${tag_options[@]}")" || exit 0
-				[[ -z "${chosen}" ]] && exit 0
-				tags="$(paste -sd, - <<<"${chosen}")"
-				args=(--tag "${tags}")
-				[[ "${INVOWK_FLAG_KEEP_LOGS:-false}" == "true" ]] && args+=(--keep_logs)
-				[[ "${INVOWK_FLAG_REBUILD:-false}" == "true" ]] && args+=(--rebuild)
-				[[ "${INVOWK_FLAG_JOBS:-0}" != "0" ]] && args+=(--jobs "${INVOWK_FLAG_JOBS}")
-				exec invowk cmd test e2e tier1 "${args[@]}"
-				"""}
+			script: {file: "scripts/test-e2e-pick.sh"}
 		}]
 	},
 	{
@@ -657,18 +512,7 @@ cmds: [
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			timeout: "50m"
-			script: {content: """
-				set -euo pipefail
-				e2e_args=(--tier 1 --tier 2)
-				[[ "${INVOWK_FLAG_ALLOW_PRIVILEGED:-false}" == "true" ]] && e2e_args+=(--allow-privileged)
-				# Stop before the long unit and lint runs if tier 2 is not allowed here.
-				python3 -I -B tests/e2e/run.py "${e2e_args[@]}" --check-only
-				# The fast gates: the same task CI runs.
-				invowk cmd check
-				[[ "${INVOWK_FLAG_KEEP_LOGS:-false}" == "true" ]] && e2e_args+=(--keep-logs)
-				[[ "${INVOWK_FLAG_REBUILD:-false}" == "true" ]] && e2e_args+=(--rebuild)
-				python3 -I -B tests/e2e/run.py "${e2e_args[@]}"
-				"""}
+			script: {file: "scripts/test-all.sh"}
 		}]
 	},
 	{
@@ -725,51 +569,7 @@ cmds: [
 			platforms: [{name: "linux"}]
 			runtimes: [{name: "native"}]
 			timeout: "25m"
-			script: {content: """
-				set -euo pipefail
-				image="cst-ci-fast-gates:local"
-				if [[ "${INVOWK_FLAG_REBUILD:-false}" == "true" ]]; then
-					docker build --no-cache -t "${image}" -f tests/ci/fast-gates.Dockerfile .
-				elif ! docker image inspect "${image}" >/dev/null 2>&1; then
-					docker build -t "${image}" -f tests/ci/fast-gates.Dockerfile .
-				fi
-
-				invowk_path="$(command -v invowk)"
-				invowk_bin="$(realpath -- "${invowk_path}")"
-				repo="$(pwd -P)"
-
-				sec_opts=()
-				if [[ -f /sys/fs/selinux/enforce || -f /run/host/sys/fs/selinux/enforce ]]; then
-					sec_opts+=(--security-opt label=disable)
-				fi
-				if [[ -r /sys/module/apparmor/parameters/enabled ]] && [[ "$(cat /sys/module/apparmor/parameters/enabled)" == "Y" ]]; then
-					sec_opts+=(--security-opt apparmor=unconfined)
-				fi
-
-				env_args=()
-				jobs="${INVOWK_FLAG_JOBS:-0}"
-				if [[ "${jobs}" != "0" ]]; then
-					env_args+=(-e "CST_TEST_JOBS=${jobs}")
-				elif [[ -n "${CST_TEST_JOBS:-}" ]]; then
-					env_args+=(-e "CST_TEST_JOBS=${CST_TEST_JOBS}")
-				fi
-
-				run_mbt="${INVOWK_FLAG_MBT:-false}"
-				# Run in bash -c with positional arg $1 so flags are never interpolated into shell code.
-				docker run --rm \
-					"${sec_opts[@]}" \
-					-v "${repo}:/repo:ro" \
-					-v "${invowk_bin}:/usr/local/bin/invowk:ro" \
-					-w /repo \
-					"${env_args[@]}" \
-					"${image}" \
-					bash -euo pipefail -c '
-						runuser -u ci -- env "PATH=/usr/local/bin:/usr/bin:/bin" "HOME=/home/ci" ${CST_TEST_JOBS:+"CST_TEST_JOBS=${CST_TEST_JOBS}"} invowk cmd check
-						if [[ "${1:-false}" == "true" ]]; then
-							runuser -u ci -- env "PATH=/usr/local/bin:/usr/bin:/bin" "HOME=/home/ci" ${CST_TEST_JOBS:+"CST_TEST_JOBS=${CST_TEST_JOBS}"} invowk cmd test mbt --profile ci
-						fi
-					' _ "${run_mbt}"
-				"""}
+			script: {file: "scripts/ci-fast-gates.sh"}
 		}]
 	},
 	{
