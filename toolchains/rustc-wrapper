@@ -62,21 +62,25 @@
 # games and demoted by the game profile during games). A server an earlier
 # version started in app.slice is reused while its scope folder and socket
 # stay, so an upgrade never breaks an active server; once it stops, the next
-# compile starts in sccache.slice. A lock file next to the socket makes
-# parallel compiles start one server; the socket is removed first, so "the
-# scope's folder and the socket exist" means a server has started there. Each
-# compile checks that with shell builtins only (the folder comes from
+# compile starts in sccache.slice. A lock file next to the socket
+# (<socket>.cst.lock) makes parallel compiles start one server; CST uses its
+# own suffix so it never collides with sccache's own <socket>.lock (which
+# sccache >= 0.18 flocks during UDS startup). The socket is removed first, so
+# "the scope's folder and the socket exist" means a server has started there.
+# Each compile checks that with shell builtins only (the folder comes from
 # /proc/self/cgroup); only a missing
 # server costs flock and systemd-run. Without a user manager above the compile
 # (an ssh session, docker exec), without the user manager's socket
 # ($XDG_RUNTIME_DIR/systemd/private, what systemd-run --user connects to),
 # systemd-run or flock, with your own SCCACHE_SERVER_UDS or port, or when the
 # start fails, the client starts the server as before. A failed start (systemd
-# refused the scope, or no server listens in it afterwards) is written down in
-# <socket>.failed, as seconds since boot: for 10 minutes after it, compiles try
-# no start (builtins only) and use the server the client started, so a start
-# that keeps failing costs one try in 10 minutes, not a flock and a systemd-run
-# in every compile.
+# refused the scope, systemd-run / --start-server exited non-zero, or no server
+# listens in it afterwards) is written down in <socket>.failed, as seconds since
+# boot: for 10 minutes after it, compiles try no start (builtins only) and use
+# the server the client started, so a start that keeps failing costs one try in
+# 10 minutes, not a flock and a systemd-run in every compile. Upgrading or
+# rewriting this wrapper via `cst toolchains config apply` clears stale
+# <socket>.failed markers so the next compile retries immediately.
 
 cache_size=25G # cst: RUST_SCCACHE_CACHE_SIZE (config apply writes the setting here)
 workspace=no # cst: RUST_SCCACHE_WORKSPACE (config apply writes the setting here)
@@ -222,16 +226,15 @@ if [ "$own_address" = yes ]; then
             {
                 if flock -w 15 9 && server_missing && ! old_host_server && ! backing_off; then
                     rm -f "$SCCACHE_SERVER_UDS"
-                    systemd-run --user --scope --quiet --collect --unit="$scope" --slice="$slice" \
+                    if ! systemd-run --user --scope --quiet --collect --unit="$scope" --slice="$slice" \
                         --description="CST: the shared sccache server ($env_id)" \
-                        "$sccache_bin" --start-server 9>&-
-                    if server_missing; then
+                        "$sccache_bin" --start-server 9>&- || server_missing; then
                         printf '%s\n' "$now" >"$failed"
                     elif [ -s "$failed" ]; then
                         : >"$failed"
                     fi
                 fi
-            } </dev/null >/dev/null 2>&1 9>>"${SCCACHE_SERVER_UDS}.lock"
+            } </dev/null >/dev/null 2>&1 9>>"${SCCACHE_SERVER_UDS}.cst.lock"
         fi
     fi
 fi

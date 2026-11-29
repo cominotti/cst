@@ -1209,6 +1209,17 @@ sock() {
 }
 live() { [ -s "$st/live" ] && kill -0 "$(cat "$st/live")" 2>/dev/null; }
 if [ "${1:-}" = --start-server ]; then
+    if ! python3 -I -c '
+import fcntl, os, sys
+fd = os.open(sys.argv[1] + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(42)
+' "$SCCACHE_SERVER_UDS"; then
+        echo lock-busy >>"$st/starts"
+        exit 2
+    fi
     echo start >>"$st/starts"
     rm -f "$st/live"
     serve
@@ -7229,7 +7240,8 @@ EOF
             done
             systemctl --user stop 'e2e-scc-*' cst-sccache-e2ebox.scope 2>/dev/null || true
             rm -rf /home/tester/work/scc-scope /run/user/1000/cst-sccache-e2ebox.sock \
-                /run/user/1000/cst-sccache-e2ebox.sock.lock /run/user/1000/cst-sccache-e2ebox.sock.failed
+                /run/user/1000/cst-sccache-e2ebox.sock.cst.lock /run/user/1000/cst-sccache-e2ebox.sock.lock \
+                /run/user/1000/cst-sccache-e2ebox.sock.failed
             """,
             check=False,
         )
@@ -7246,7 +7258,7 @@ EOF
             scope=cst-sccache-e2ebox.scope
             want="0::/user.slice/user-1000.slice/user@1000.service/user.slice/$scope"
             sock=/run/user/1000/cst-sccache-e2ebox.sock
-            rm -rf "$w" "$sock" "$sock.lock"
+            rm -rf "$w" "$sock" "$sock.cst.lock" "$sock.lock" "$sock.failed"
             mkdir -p "$w/bin" "$w/crate/src" "$st"
             printf 'name="e2ebox"\n' >"$w/containerenv"
             scc_setup
@@ -7315,6 +7327,15 @@ EOF
             kill "$(cat "$st/live")"
             systemctl --user stop e2e-scc-block "$scope" 2>/dev/null || true
 
+            # Rewriting an outdated wrapper clears stale <socket>.failed; an unchanged apply keeps it.
+            printf '# outdated\n' >>"$wrapper"
+            "$cst" toolchains config apply --sccache >/dev/null
+            test ! -e "$sock.failed"
+            printf '1000\n' >"$sock.failed"
+            "$cst" toolchains config apply --sccache >/dev/null
+            [ -s "$sock.failed" ]
+            rm -f "$sock.failed"
+
             # Undo: cargo no longer names the wrapper.
             "$cst" toolchains config apply --no-sccache >/dev/null
             if grep -q '^rustc-wrapper' /home/tester/.cargo/config.toml; then exit 1; fi
@@ -7349,7 +7370,8 @@ EOF
             done
             systemctl --user stop 'e2e-scc-*' cst-sccache-host.scope 2>/dev/null || true
             rm -rf /home/tester/work/scc-host /run/user/1000/cst-sccache-host.sock \
-                /run/user/1000/cst-sccache-host.sock.lock /run/user/1000/cst-sccache-host.sock.failed
+                /run/user/1000/cst-sccache-host.sock.cst.lock /run/user/1000/cst-sccache-host.sock.lock \
+                /run/user/1000/cst-sccache-host.sock.failed
             """,
             check=False,
         )
@@ -7366,7 +7388,7 @@ EOF
             scope=cst-sccache-host.scope
             want="0::/user.slice/user-1000.slice/user@1000.service/sccache.slice/$scope"
             sock=/run/user/1000/cst-sccache-host.sock
-            rm -rf "$w" "$sock" "$sock.lock" "$sock.failed"
+            rm -rf "$w" "$sock" "$sock.cst.lock" "$sock.lock" "$sock.failed"
             mkdir -p "$w/bin" "$w/crate/src" "$st"
             : >"$st/listen"
             scc_setup

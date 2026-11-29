@@ -329,6 +329,10 @@ class HomeFilesPort(Protocol):
         its component marked done; True when written (WriteFailed when it cannot be written)."""
         ...
 
+    def clear_sccache_failed_markers(self) -> None:
+        """Best-effort removal of stale cst-sccache-*.sock.failed markers after wrapper rewrite."""
+        ...
+
     def tmpfs_mounted(self) -> bool:
         """True when the dedicated per-user cargo build tmpfs is actively mounted."""
         ...

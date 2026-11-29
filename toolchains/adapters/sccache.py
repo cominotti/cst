@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import socket
@@ -111,22 +112,43 @@ def sccache_stats(exe: str, env: Mapping[str, str]) -> dict[str, str]:
     return dict(SCCACHE_STATS.findall(r.stdout)) if r.cause is None and r.returncode == 0 else {}
 
 
-def sccache_sockets(home: str) -> list[str]:
-    """The per-environment server sockets the wrapper names (all
-    environments share $XDG_RUNTIME_DIR, or the fallback folder)."""
+def sccache_run_dirs(home: str) -> list[str]:
+    """The folders where CST's sccache wrapper keeps per-environment sockets and markers."""
     dirs: list[str] = []
     xdg = os.environ.get("XDG_RUNTIME_DIR", "")
     if xdg and os.path.isdir(xdg):
         dirs.append(xdg)
     dirs.append(os.path.join(home, SCCACHE_DIR_REL, "run"))
+    return dirs
+
+
+def sccache_sockets(home: str) -> list[str]:
+    """The per-environment server sockets the wrapper names (all
+    environments share $XDG_RUNTIME_DIR, or the fallback folder)."""
     out: list[str] = []
-    for d in dirs:
+    for d in sccache_run_dirs(home):
         try:
             names = sorted(os.listdir(d))
         except OSError:
             continue
         out += [os.path.join(d, n) for n in names if n.startswith("cst-sccache-") and n.endswith(".sock")]
     return out
+
+
+def clear_sccache_failed_markers(home: str) -> None:
+    """Remove stale cst-sccache-*.sock.failed markers (best-effort, regular files only)."""
+    for d in sccache_run_dirs(home):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            if not (name.startswith("cst-sccache-") and name.endswith(".sock.failed")):
+                continue
+            path = os.path.join(d, name)
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG(os.lstat(path).st_mode):
+                    os.unlink(path)
 
 
 UCRED = struct.Struct("3i")  # struct ucred: pid, uid, gid

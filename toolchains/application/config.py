@@ -420,6 +420,8 @@ class ToolConfig:
         except WriteFailed as e:
             self.out.say(f"{NAME}: {e}", 3, err=True)
             return 1
+        if written:
+            self.files.clear_sccache_failed_markers()
         self.out.say(
             f"written:   {path} (sccache wrapper, {values})" if written else f"kept:      {path} (sccache wrapper)"
         )

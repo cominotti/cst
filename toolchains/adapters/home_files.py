@@ -42,6 +42,7 @@ from cst_core.domain.install import INSTALL_MANIFEST, Component, GeneratedKind, 
 from cst_core.domain.units import user_unit_dir
 from cst_core.ports import WriteFailed
 from toolchains.adapters.program import program_folder
+from toolchains.adapters.sccache import clear_sccache_failed_markers
 from toolchains.adapters.tmpfs import is_active_tmpfs_mount
 from toolchains.domain.auto import AUTO_UNITS, OFF_TEXT, OlderUnitAction, render_timer
 from toolchains.domain.common import (
@@ -481,6 +482,9 @@ class HomeFiles:
 
     def put_wrapper(self, text: str, values: Mapping[str, str]) -> bool:
         return put_wrapper(self.home, wrapper_path(self.home), text, values, self.installer)
+
+    def clear_sccache_failed_markers(self) -> None:
+        clear_sccache_failed_markers(self.home)
 
     def tmpfs_mounted(self) -> bool:
         target = os.path.join(os.path.realpath(self.home), TMPFS_ROOT_REL)
