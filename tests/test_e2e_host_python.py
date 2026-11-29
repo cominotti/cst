@@ -23,9 +23,8 @@ from tests import e2e_host_python as gate
 from tests.repo_files import REPO
 
 # The files of the checkout the gate reads: CI's workflows and actions, the invowkfile, the closure.
-_READ_TREES = (".github",)
+_READ_TREES = (".github", "cst.invowkmod")
 _READ_FILES = (
-    "cst.invowkmod/invowkfile.cue",
     "cst_core/__init__.py",
     "cst_core/domain/__init__.py",
     "cst_core/domain/errors.py",
@@ -349,6 +348,29 @@ class PlantedTest(unittest.TestCase):
         )
         problems = gate.problems(self.repo)
         self.assertEqual(len(problems), 2, problems)  # the quint job of ci.yml and of nightly.yml
+        for problem in problems:
+            self.assertIn("runs tests/quint/cst-new", problem)
+            self.assertIn("HOST_ENTRIES", problem)
+
+    def test_a_file_script_task_a_host_job_runs_is_checked(self) -> None:
+        self.append("tests/quint/cst-new", "import os\n")
+        scripts_dir = os.path.join(self.repo, "cst.invowkmod", "scripts")
+        os.makedirs(scripts_dir, exist_ok=True)
+        with open(os.path.join(scripts_dir, "host-new.sh"), "w", encoding="utf-8") as fh:
+            fh.write("#!/usr/bin/env bash\n/usr/bin/python3 -I -B tests/quint/cst-new\n")
+        self.replace(
+            "cst.invowkmod/invowkfile.cue",
+            'script: {content: """\n\t\t\t\tset -euo pipefail\n\t\t\t\targs=()\n'
+            '\t\t\t\t[[ -n "${INVOWK_FLAG_INSTANCE:-}" ]] && args+=(--instance "${INVOWK_FLAG_INSTANCE}")\n'
+            '\t\t\t\t[[ -n "${INVOWK_FLAG_SPEC:-}" ]] && args+=(--spec "${INVOWK_FLAG_SPEC}")\n'
+            '\t\t\t\t[[ "${INVOWK_FLAG_TRACES:-false}" == "true" ]] && args+=(--traces)\n'
+            '\t\t\t\t[[ "${INVOWK_FLAG_KEEP:-false}" == "true" ]] && args+=(--keep)\n'
+            '\t\t\t\texec nice -n 10 /usr/bin/python3 -I -B tests/quint/cst-quint "${args[@]}"\n'
+            '\t\t\t\t"""}',
+            'script: {file: "scripts/host-new.sh"}',
+        )
+        problems = gate.problems(self.repo)
+        self.assertEqual(len(problems), 2, problems)
         for problem in problems:
             self.assertIn("runs tests/quint/cst-new", problem)
             self.assertIn("HOST_ENTRIES", problem)
