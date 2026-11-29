@@ -13,4 +13,4 @@ else
 	args+=(--jobs "${INVOWK_FLAG_JOBS:-0}")
 fi
 [[ "${INVOWK_FLAG_LIST_TESTS:-false}" == "true" ]] && args+=(--list-tests)
-python3 -I -B tests/e2e/run.py "${args[@]}"
+exec python3 -I -B tests/e2e/run.py "${args[@]}"

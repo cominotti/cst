@@ -45,7 +45,7 @@ class _StubCall(TypedDict):
     stdin: str | None
 
 
-_INVOWK_MIN_VERSION: Final = "0.19.0"
+_INVOWK_MIN_VERSION: Final = "0.20.0"
 _SETUP_INVOWK_ACTION: Final = ".github/actions/setup-invowk/action.yml"
 _INVOWKMOD_CUE: Final = "cst.invowkmod/invowkmod.cue"
 
@@ -76,10 +76,47 @@ _UNPRIVILEGED_TASKS: Final[tuple[str, ...]] = (
     "test mbt",
     "test mutation",
     "test quint",
+    "test e2e list",
     "test all",
     "cst doctor",
     "cst perf",
     "cst sync plan",
+)
+
+_ORCHESTRATING_CMDS: Final[dict[str, tuple[str, ...]]] = {
+    "check": ("test lint", "test pylint", "test types", "test workflows", "test unit"),
+    "test affected": ("test mbt",),
+    "test pick": ("test module",),
+    "test e2e pick": ("test e2e tier1",),
+    "test all": ("check",),
+}
+
+_WATCHED_DEV_TASKS: Final[tuple[str, ...]] = (
+    "test arch",
+    "test affected",
+    "test module",
+    "test docs",
+    "test license",
+    "test lint",
+    "test pylint",
+    "test types",
+)
+
+_TIMEOUT_TASKS: Final[tuple[str, ...]] = (
+    "check",
+    "test unit",
+    "test affected",
+    "test coverage",
+    "test mbt",
+    "test mutation",
+    "test quint",
+    "test e2e tier1",
+    "test e2e pick",
+    "test e2e tier2",
+    "test all",
+    "ci uv-audit",
+    "ci fast-gates",
+    "ci pin-invowk",
 )
 
 _UNRESTRICTED_TASKS: Final[tuple[str, ...]] = (
@@ -361,6 +398,24 @@ class CstWrapperAndPickerTasksTest(unittest.TestCase):
         cancelled = self._run_named("test e2e pick", CST_TUI_RC="1")
         self.assertEqual(len(cancelled), 1)
 
+    def test_test_e2e_list_runs_tier1_list_tests_and_forwards_filters(self) -> None:
+        (self.repo / "tests" / "e2e" / "run.py").write_text(
+            "import json, os, sys\n"
+            "with open(os.environ['CST_TASK_STUB_LOG'], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write(json.dumps({'exe': 'run.py', 'argv': sys.argv[1:], 'stdin': None}) + '\\n')\n",
+            encoding="utf-8",
+        )
+        self.assertEqual([c["argv"] for c in self._run_named("test e2e list")], [["--tier", "1", "--list-tests"]])
+        filtered = self._run_named(
+            "test e2e list",
+            INVOWK_FLAG_MATCH="test_02,test_157",
+            INVOWK_FLAG_TAG="btrfs,cpu",
+        )
+        self.assertEqual(
+            [c["argv"] for c in filtered],
+            [["--tier", "1", "--list-tests", "--match", "test_02,test_157", "--tag", "btrfs,cpu"]],
+        )
+
 
 class InvowkModulePolicyTest(unittest.TestCase):
     def test_invowk_version_matches_setup_action(self) -> None:
@@ -411,6 +466,74 @@ class InvowkModulePolicyTest(unittest.TestCase):
             with self.subTest(task=task_name, policy="unrestricted"):
                 header = _task_header_lines(cue, task_name)
                 self.assertNotIn("unprivileged", header, msg=task_name)
+
+    def test_every_task_uses_explicit_env_inherit_allow(self) -> None:
+        cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        for task_name in _TASK_NAME_RE.findall(cue):
+            with self.subTest(task=task_name):
+                block = task_block(cue, task_name)
+                assert block is not None
+                self.assertRegex(block, re.compile(r'^\s*env_inherit_mode:\s*"allow"\s*$', re.MULTILINE), msg=task_name)
+                self.assertRegex(block, re.compile(r"^\s*env_inherit_allow:\s*", re.MULTILINE), msg=task_name)
+
+    def test_audit_tasks_run_at_info_severity(self) -> None:
+        cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        self.assertIn("invowk audit --severity info cst.invowkmod", task_script(cue, "check") or "")
+        self.assertIn("invowk audit --format json --severity info cst.invowkmod", task_script(cue, "ci audit") or "")
+
+    def test_orchestrators_and_tools_declare_depends_on(self) -> None:
+        cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        for task_name, wanted_cmds in _ORCHESTRATING_CMDS.items():
+            with self.subTest(task=task_name):
+                header = _task_header_lines(cue, task_name)
+                for subcmd in wanted_cmds:
+                    self.assertIn(f'"{subcmd}"', header, msg=f"{task_name} missing depends_on.cmds {subcmd!r}")
+        self.assertIn('"invowk"', _task_header_lines(cue, "ci audit"))
+        affected_header = _task_header_lines(cue, "test affected")
+        self.assertIn('"git"', affected_header)
+        self.assertIn('"invowk"', affected_header)
+        e2e_list_header = _task_header_lines(cue, "test e2e list")
+        self.assertNotIn('"docker"', e2e_list_header)
+        self.assertNotIn('"containers"', e2e_list_header)
+        self.assertIn('"internet"', _task_header_lines(cue, "ci uv-audit"))
+        self.assertIn('"internet"', _task_header_lines(cue, "ci pin-invowk"))
+
+    def test_flags_args_timeouts_and_watch_policies(self) -> None:
+        cue = (Path(REPO) / INVOWKFILE).read_text(encoding="utf-8")
+        for task_name in ("test unit", "test affected", "test mbt", "test e2e tier1", "test e2e pick", "ci fast-gates"):
+            with self.subTest(task=task_name, check="jobs-validation"):
+                self.assertRegex(
+                    _task_header_lines(cue, task_name),
+                    re.compile(r'name:\s*"jobs".*validation:\s*"\^\[0-9\]\+\$"'),
+                )
+        self.assertRegex(
+            _task_header_lines(cue, "test mbt"),
+            re.compile(r'name:\s*"profile".*validation:\s*"\^\(dev\|ci\|nightly\)\$"'),
+        )
+        self.assertRegex(
+            _task_header_lines(cue, "test mbt"),
+            re.compile(r'name:\s*"seed".*validation:\s*"\^\[0-9\]\+\$"'),
+        )
+        self.assertRegex(
+            _task_header_lines(cue, "test e2e tier1"),
+            re.compile(r'name:\s*"shard".*validation:\s*"\^\[1-9\]\[0-9\]\*/\[1-9\]\[0-9\]\*\$"'),
+        )
+        self.assertRegex(
+            _task_header_lines(cue, "test coverage"),
+            re.compile(r'name:\s*"out".*validation:\s*"\^/"'),
+        )
+        self.assertRegex(
+            _task_header_lines(cue, "ci pin-invowk"),
+            re.compile(r'name:\s*"version".*validation:\s*"\^v'),
+        )
+        for task_name in _TIMEOUT_TASKS:
+            with self.subTest(task=task_name, check="timeout"):
+                block = task_block(cue, task_name)
+                assert block is not None
+                self.assertRegex(block, re.compile(r'^\s*timeout:\s*"\d+[mh]"', re.MULTILINE), msg=task_name)
+        for task_name in _WATCHED_DEV_TASKS:
+            with self.subTest(task=task_name, check="watch"):
+                self.assertRegex(_task_header_lines(cue, task_name), re.compile(r"^\s*watch:\s*\{", re.MULTILINE))
 
 
 if __name__ == "__main__":

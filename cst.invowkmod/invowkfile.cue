@@ -1,7 +1,89 @@
 // SPDX-License-Identifier: MPL-2.0
+import "list"
+
 default_shell: "/bin/bash"
 workdir: ".."
-invowk_version: ">=0.19.0"
+invowk_version: ">=0.20.0"
+
+// Explicit host environment allowlists by task concern (zero findings at `invowk audit --severity info`).
+_env_base: [
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"TMPDIR",
+	"LANG",
+	"LC_ALL",
+	"LC_CTYPE",
+	"TERM",
+	"COLORTERM",
+	"NO_COLOR",
+	"CLICOLOR",
+	"CLICOLOR_FORCE",
+	"XDG_CACHE_HOME",
+	"XDG_CONFIG_HOME",
+	"XDG_DATA_HOME",
+	"XDG_RUNTIME_DIR",
+	"CI",
+]
+_env_invowk: ["INVOWK_CONFIG", "INVOWK_NO_CWD"]
+_env_network: [
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"REQUESTS_CA_BUNDLE",
+	"CURL_CA_BUNDLE",
+]
+// Never include in `test workflows` or `ci uv-audit` (tests/test_workflow_audit.py forbids UV_*/ZIZMOR_* there).
+_env_uv_cache: ["UV_CACHE_DIR"]
+_env_toolbox: ["DBUS_SESSION_BUS_ADDRESS", "CONTAINER_HOST", "TOOLBOX_PATH"]
+_env_git: ["SSH_AUTH_SOCK"]
+_env_mbt: ["CST_TEST_JOBS", "CST_MBT_PROFILE", "CST_MBT_EXAMPLES", "CST_MBT_SEED", "HYPOTHESIS_PROFILE"]
+_env_docker: [
+	"DOCKER_HOST",
+	"DOCKER_CONFIG",
+	"DOCKER_CONTEXT",
+	"DOCKER_TLS_VERIFY",
+	"DOCKER_CERT_PATH",
+	"DOCKER_BUILDKIT",
+	"CONTAINER_HOST",
+	"CONTAINERS_CONF",
+	"CONTAINERS_STORAGE_CONF",
+	"CST_E2E_BUILD_CACHE_FROM",
+	"CST_E2E_ALLOW_PRIVILEGED",
+	"CST_E2E_KEEP_LOGS",
+]
+_env_quint: ["JAVA_HOME", "NODE_OPTIONS", "NPM_CONFIG_CACHE"]
+_env_cst_host: [
+	"XDG_STATE_HOME",
+	"DBUS_SESSION_BUS_ADDRESS",
+	"WAYLAND_DISPLAY",
+	"DISPLAY",
+	"PULSE_SERVER",
+	"SUDO_USER",
+	"CST_PROG",
+	"CST_NAME",
+	"CST_DOCTOR_CONTAINER",
+	"CST_DOCTOR_ROOT",
+	"CST_DOCTOR_NOW",
+	"CST_PERF_ROOT",
+	"CST_TOOLCHAINS_HERE",
+	"CST_TOOLCHAINS_NOW",
+	"JOURNAL_STREAM",
+	"CARGO_HOME",
+	"RUSTUP_HOME",
+	"RUSTC_WRAPPER",
+	"SCCACHE_DIR",
+	"SCCACHE_CACHE_SIZE",
+	"CARGO_NET_OFFLINE",
+	"UV_CACHE_DIR",
+]
+_watch_ignore: ["**/.git/**", "**/__pycache__/**", "tests/e2e/.artifacts/**"]
 
 depends_on: {
 	tools: [
@@ -22,17 +104,28 @@ cmds: [
 				{alternatives: ["shellcheck", "toolbox"]},
 				{alternatives: ["uv"]},
 			]
+			cmds: [
+				{alternatives: ["test lint"]},
+				{alternatives: ["test pylint"]},
+				{alternatives: ["test types"]},
+				{alternatives: ["test workflows"]},
+				{alternatives: ["test unit"]},
+			]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_toolbox, _env_git, _env_network, _env_uv_cache, ["CST_TEST_JOBS"]])
+			}]
 			timeout: "20m"
 			script: {content: """
 				set -euo pipefail
 				# Each gate by its own task (one copy of each script list and step).
 				invowk validate cst.invowkmod
-				invowk audit --severity low cst.invowkmod
+				invowk audit --severity info cst.invowkmod
 				invowk cmd test lint
 				invowk cmd test pylint
 				invowk cmd test types
@@ -51,7 +144,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache])
+			}]
 			script: {content: """
 				set -euo pipefail
 				# Fixes first: a fix can change a line the formatter would then rewrite.
@@ -68,11 +165,16 @@ cmds: [
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		flags: [
-			{name: "jobs", type: "int", default_value: "0", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
+			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_git, ["CST_TEST_JOBS"]])
+			}]
+			timeout: "15m"
 			script: {content: """
 				set -euo pipefail
 				args=(-v)
@@ -88,9 +190,18 @@ cmds: [
 		depends_on: {
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
+		watch: {
+			patterns: ["**/*.py", "pyproject.toml", "cst.invowkmod/**"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: _env_base
+			}]
 			script: {content: "python3 -I -B tests/run_unit.py -v --gates"}
 		}]
 	},
@@ -99,16 +210,33 @@ cmds: [
 		category:    "test"
 		description: "Run only the unit test modules statically affected by changes (plus static gates; falls back to the full suite for cst_core or shared files), then the affected tests/mbt modules (invowk cmd test mbt --affected, only when there are some)"
 		depends_on: {
+			tools: [
+				{alternatives: ["git"]},
+				{alternatives: ["invowk"]},
+			]
+			cmds: [
+				{alternatives: ["test mbt"]},
+			]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
 		flags: [
 			{name: "base", description: "Git ref to diff against (default: merge-base with main, or HEAD)"},
 			{name: "list", type: "bool", default_value: "false", description: "List selected modules without running tests"},
-			{name: "jobs", type: "int", default_value: "0", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
+			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
 		]
+		watch: {
+			patterns: ["**/*.py", "pyproject.toml", "cst.invowkmod/**"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_git, _env_network, _env_uv_cache, _env_mbt])
+			}]
+			timeout: "15m"
 			script: {file: "scripts/test-affected.sh"}
 		}]
 	},
@@ -122,9 +250,18 @@ cmds: [
 		args: [
 			{name: "name", description: "A unittest name, e.g. vm.tests.test_vm or vm.tests.test_vm.PartsTest.test_disks_nvram_tpm", required: true},
 		]
+		watch: {
+			patterns: ["**/*.py", "pyproject.toml", "cst.invowkmod/**"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_git, ["CST_TEST_JOBS"]])
+			}]
 			script: {content: """
 				set -euo pipefail
 				exec python3 -I -B tests/run_unit.py -v "${INVOWK_ARG_NAME}"
@@ -140,6 +277,9 @@ cmds: [
 				{alternatives: ["invowk"]},
 				{alternatives: ["git"]},
 			]
+			cmds: [
+				{alternatives: ["test module"]},
+			]
 			capabilities: [
 				{alternatives: ["tty"]},
 				{alternatives: ["unprivileged"]},
@@ -147,7 +287,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_git, ["CST_TEST_JOBS"]])
+			}]
 			script: {file: "scripts/test-pick.sh"}
 		}]
 	},
@@ -158,9 +302,18 @@ cmds: [
 		depends_on: {
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
+		watch: {
+			patterns: ["**/*.md", ".agents/**", "tests/test_docs.py"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: _env_base
+			}]
 			script: {content: "python3 -I -B tests/run_unit.py -v tests.test_docs"}
 		}]
 	},
@@ -171,9 +324,18 @@ cmds: [
 		depends_on: {
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
+		watch: {
+			patterns: ["**/*"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: _env_base
+			}]
 			script: {content: "python3 -I -B tests/run_unit.py -v tests.test_license_headers"}
 		}]
 	},
@@ -189,7 +351,11 @@ cmds: [
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: _env_base
+			}]
 			script: {content: """
 				set -euo pipefail
 				if [[ "${INVOWK_FLAG_APPLY:-false}" == "true" ]]; then
@@ -212,7 +378,11 @@ cmds: [
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache])
+			}]
 			script: {content: """
 				set -euo pipefail
 				if [[ "${INVOWK_FLAG_APPLY:-false}" == "true" ]]; then
@@ -230,9 +400,27 @@ cmds: [
 			tools: [{alternatives: ["shellcheck", "toolbox"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
+		watch: {
+			patterns: [
+				"**/*.sh",
+				"**/*.bash",
+				"cst.invowkmod/scripts/**",
+				"tests/shell_files.py",
+				"cst",
+				"btrfs/btrfs-notify",
+				"btrfs/btrfs-snapshot",
+				"toolchains/rustc-wrapper",
+			]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_toolbox])
+			}]
 			script: {file: "scripts/test-lint.sh"}
 		}]
 	},
@@ -244,9 +432,18 @@ cmds: [
 			tools: [{alternatives: ["uv"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
+		watch: {
+			patterns: ["**/*.py", "pyproject.toml"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache])
+			}]
 			script: {content: """
 				set -euo pipefail
 				tests/uv-dev ruff check
@@ -263,9 +460,18 @@ cmds: [
 			tools: [{alternatives: ["uv"]}]
 			capabilities: [{alternatives: ["unprivileged"]}]
 		}
+		watch: {
+			patterns: ["**/*.py", "pyproject.toml"]
+			debounce: "500ms"
+			ignore:   _watch_ignore
+		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_uv_cache])
+			}]
 			script: {content: """
 				set -euo pipefail
 				# --group mbt: ty resolves the imports of tests/mbt (hypothesis) only when the
@@ -286,7 +492,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network])
+			}]
 			script: {content: "tests/uv-dev zizmor --offline --strict-collection --config .github/zizmor.yml .github"}
 		}]
 	},
@@ -296,7 +506,7 @@ cmds: [
 		category:    "test"
 		description: "Run the unit suite under coverage.py (statements and branches), write the reports and check COVERAGE_FLOORS of tests/coverage_floors.py (domain and application layers), through uv (tests/uv-dev)"
 		flags: [
-			{name: "out", description: "A folder outside the checkout for the data and the reports (default: a new folder under ~/.cache/cst-coverage/)"},
+			{name: "out", validation: "^/", description: "A folder outside the checkout for the data and the reports (default: a new folder under ~/.cache/cst-coverage/)"},
 		]
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
@@ -304,7 +514,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_git, _env_network, _env_uv_cache])
+			}]
 			timeout: "20m"
 			script: {file: "scripts/test-coverage.sh"}
 		}]
@@ -316,10 +530,10 @@ cmds: [
 		category:    "test"
 		description: "Run the Hypothesis property and state-machine tests of tests/mbt (mbt_*.py) through tests/run_unit.py, on uv's Python with the mbt group (tests/uv-dev)"
 		flags: [
-			{name: "profile", description: "dev (random, example database under ~/.cache/cst-mbt/), ci (derandomized, no database) or nightly (random, 500 examples, a seed printed); default: ci under CI, else dev"},
-			{name: "examples", type: "int", default_value: "0", description: "Examples per test (0 = the profile's: 100, or 500 for nightly)"},
-			{name: "seed", description: "Seed every test (replays a nightly run: its log prints the seed); default: CST_MBT_SEED, else none (nightly: a new one, printed)"},
-			{name: "jobs", type: "int", default_value: "0", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
+			{name: "profile", validation: "^(dev|ci|nightly)$", description: "dev (random, example database under ~/.cache/cst-mbt/), ci (derandomized, no database) or nightly (random, 500 examples, a seed printed); default: ci under CI, else dev"},
+			{name: "examples", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Examples per test (0 = the profile's: 100, or 500 for nightly)"},
+			{name: "seed", validation: "^[0-9]+$", description: "Seed every test (replays a nightly run: its log prints the seed); default: CST_MBT_SEED, else none (nightly: a new one, printed)"},
+			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Worker processes (0 = auto: CST_TEST_JOBS, else one per CPU of the affinity; 1 = single-process)"},
 			{name: "affected", type: "bool", default_value: "false", description: "Only the modules the change affects (tests/run_unit.py --list-affected-mbt)"},
 			{name: "base", description: "With --affected: the git ref to diff against (default: merge-base with main, or HEAD)"},
 		]
@@ -329,7 +543,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_git, _env_network, _env_uv_cache, _env_mbt])
+			}]
 			timeout: "10m"
 			script: {file: "scripts/test-mbt.sh"}
 		}]
@@ -348,7 +566,7 @@ cmds: [
 			{name: "all", type: "bool", default_value: "false", description: "Mutate the whole file"},
 			{name: "functions", description: "Mutate only these functions: comma-separated def names (methods and nested defs count)"},
 			{name: "out", description: "A new or empty folder for the session and the reports (default: a new folder under ~/.cache/cst-mutation/)"},
-			{name: "timeout", type: "int", default_value: "60", description: "Seconds per mutant before it counts as killed"},
+			{name: "timeout", type: "int", default_value: "60", validation: "^[1-9][0-9]*$", description: "Seconds per mutant before it counts as killed"},
 		]
 		depends_on: {
 			tools: [
@@ -360,7 +578,12 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_git, _env_network, _env_uv_cache])
+			}]
+			timeout: "30m"
 			script: {content: """
 				set -euo pipefail
 				args=("${INVOWK_ARG_HELPER}" "${INVOWK_ARG_TEST_MODULE}" --timeout "${INVOWK_FLAG_TIMEOUT:-60}")
@@ -395,7 +618,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network, _env_quint])
+			}]
 			timeout: "20m"
 			script: {content: """
 				set -euo pipefail
@@ -406,6 +633,27 @@ cmds: [
 				[[ "${INVOWK_FLAG_KEEP:-false}" == "true" ]] && args+=(--keep)
 				exec nice -n 10 /usr/bin/python3 -I -B tests/quint/cst-quint "${args[@]}"
 				"""}
+		}]
+	},
+	{
+		name:        "test e2e list"
+		category:    "test"
+		description: "List matching Tier 1 E2E tests without requiring Docker (tests/e2e/run.py --tier 1 --list-tests)"
+		depends_on: {
+			capabilities: [{alternatives: ["unprivileged"]}]
+		}
+		flags: [
+			{name: "match", description: "Substring or glob pattern(s) on test name, comma-separated (e.g. test_02,test_157)"},
+			{name: "tag", description: "Semantic tag(s), comma-separated (smoke, btrfs, cpu, bluetooth, swap, toolchains, vm, doctor, install, nas)"},
+		]
+		implementations: [{
+			platforms: [{name: "linux"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: _env_base
+			}]
+			script: {file: "scripts/test-e2e-list.sh"}
 		}]
 	},
 	{
@@ -421,13 +669,17 @@ cmds: [
 			{name: "rebuild", type: "bool", default_value: "false", description: "Force rebuild of E2E Docker images"},
 			{name: "match", description: "Substring or glob pattern(s) on test name, comma-separated (e.g. test_02,test_157)"},
 			{name: "tag", description: "Semantic tag(s), comma-separated (smoke, btrfs, cpu, bluetooth, swap, toolchains, vm, doctor, install, nas)"},
-			{name: "shard", description: "Run only shard I/N (e.g. 1/3)"},
-			{name: "jobs", type: "int", default_value: "0", description: "Parallel Tier 1 containers (0 = auto, 1 = single container; forbidden > 1 with --shard)"},
-			{name: "list_tests", type: "bool", default_value: "false", description: "List matching Tier 1 tests without starting Docker"},
+			{name: "shard", validation: "^[1-9][0-9]*/[1-9][0-9]*$", description: "Run only shard I/N (e.g. 1/3)"},
+			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Parallel Tier 1 containers (0 = auto, 1 = single container; forbidden > 1 with --shard)"},
+			{name: "list_tests", type: "bool", default_value: "false", description: "List matching Tier 1 tests without starting Docker (use 'test e2e list' when Docker is unavailable)"},
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+			}]
 			timeout: "20m"
 			script: {file: "scripts/test-e2e-tier1.sh"}
 		}]
@@ -441,6 +693,9 @@ cmds: [
 				{alternatives: ["invowk"]},
 				{alternatives: ["docker"]},
 			]
+			cmds: [
+				{alternatives: ["test e2e tier1"]},
+			]
 			capabilities: [
 				{alternatives: ["tty"]},
 				{alternatives: ["containers"]},
@@ -449,11 +704,15 @@ cmds: [
 		flags: [
 			{name: "keep_logs", type: "bool", default_value: "false", description: "Preserve collected journald/systemd artifacts even on success"},
 			{name: "rebuild", type: "bool", default_value: "false", description: "Force rebuild of E2E Docker images"},
-			{name: "jobs", type: "int", default_value: "0", description: "Parallel Tier 1 containers (0 = auto, 1 = single container)"},
+			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Parallel Tier 1 containers (0 = auto, 1 = single container)"},
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+			}]
 			timeout: "20m"
 			script: {file: "scripts/test-e2e-pick.sh"}
 		}]
@@ -474,7 +733,11 @@ cmds: [
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+			}]
 			timeout: "30m"
 			script: {content: """
 				set -euo pipefail
@@ -482,7 +745,7 @@ cmds: [
 				[[ "${INVOWK_FLAG_KEEP_LOGS:-false}" == "true" ]] && args+=(--keep-logs)
 				[[ "${INVOWK_FLAG_REBUILD:-false}" == "true" ]] && args+=(--rebuild)
 				[[ "${INVOWK_FLAG_ALLOW_PRIVILEGED:-false}" == "true" ]] && args+=(--allow-privileged)
-				python3 -I -B tests/e2e/run.py "${args[@]}"
+				exec python3 -I -B tests/e2e/run.py "${args[@]}"
 				"""}
 		}]
 	},
@@ -497,6 +760,9 @@ cmds: [
 				{alternatives: ["shellcheck", "toolbox"]},
 				{alternatives: ["uv"]},
 			]
+			cmds: [
+				{alternatives: ["check"]},
+			]
 			capabilities: [
 				{alternatives: ["containers"]},
 				{alternatives: ["unprivileged"]},
@@ -510,7 +776,11 @@ cmds: [
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, _env_toolbox, _env_git, _env_docker, _env_network, _env_uv_cache, ["CST_TEST_JOBS"]])
+			}]
 			timeout: "50m"
 			script: {file: "scripts/test-all.sh"}
 		}]
@@ -518,18 +788,25 @@ cmds: [
 	{
 		name:        "ci audit"
 		category:    "ci"
-		description: "Run invowk audit --severity low as JSON into a report file, and add its summary to the GitHub job summary when there is one (.github/scripts/audit_summary.py)"
+		description: "Run invowk audit --severity info as JSON into a report file, and add its summary to the GitHub job summary when there is one (.github/scripts/audit_summary.py)"
+		depends_on: {
+			tools: [{alternatives: ["invowk"]}]
+		}
 		flags: [
 			{name: "report", default_value: "audit-report.json", description: "Where to write the JSON report (relative to the top of the checkout, or absolute)"},
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_invowk, ["GITHUB_STEP_SUMMARY"]])
+			}]
 			script: {content: """
 				set -euo pipefail
 				report="${INVOWK_FLAG_REPORT:-audit-report.json}"
 				rc=0
-				invowk audit --format json --severity low cst.invowkmod > "${report}" || rc=$?
+				invowk audit --format json --severity info cst.invowkmod > "${report}" || rc=$?
 				python3 -I -B .github/scripts/audit_summary.py "${report}" "${rc}"
 				exit "${rc}"
 				"""}
@@ -542,14 +819,24 @@ cmds: [
 		description: "Check every package of uv.lock (all dependency groups) against the known vulnerabilities, with uv audit --locked (needs the network; the nightly runs it)"
 		depends_on: {
 			tools: [{alternatives: ["uv"]}]
+			capabilities: [{alternatives: ["internet"]}]
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network])
+			}]
+			timeout: "5m"
 			script: {content: "uv audit --locked --preview-features audit-command"}
 		}]
 	},
 	{
+		// Intentionally native+docker rather than runtime: "container": Fedora SELinux :z relabels the
+		// checkout (disallowed by FastGatesTaskTest), while selinux_label: "none" fails invowk audit
+		// without operator container.selinux_labeling: "disabled" in config.cue; native also preserves
+		// exact 1:1 parity with ci.yml's /repo:ro + runuser -u ci invocation.
 		name:        "ci fast-gates"
 		category:    "ci"
 		description: "Run CI's fast-gates (invowk cmd check, and optionally test mbt --profile ci) locally in a Fedora 45 Docker container as the non-root ci user, mounting the checkout read-only"
@@ -563,11 +850,15 @@ cmds: [
 		flags: [
 			{name: "mbt", type: "bool", default_value: "false", description: "Also run invowk cmd test mbt --profile ci (as CI fast-gates does)"},
 			{name: "rebuild", type: "bool", default_value: "false", description: "Rebuild the local cst-ci-fast-gates:local Docker image"},
-			{name: "jobs", type: "int", default_value: "0", description: "Worker processes for unit/mbt tests inside the container (0 = auto / CST_TEST_JOBS)"},
+			{name: "jobs", type: "int", default_value: "0", validation: "^[0-9]+$", description: "Worker processes for unit/mbt tests inside the container (0 = auto / CST_TEST_JOBS)"},
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_docker, _env_network, ["CST_TEST_JOBS"]])
+			}]
 			timeout: "25m"
 			script: {file: "scripts/ci-fast-gates.sh"}
 		}]
@@ -576,15 +867,23 @@ cmds: [
 		name:        "ci pin-invowk"
 		category:    "ci"
 		description: "Print the archive and binary SHA256 pins for .github/actions/setup-invowk (downloads to a temp dir; verifies cosign)"
+		depends_on: {
+			capabilities: [{alternatives: ["internet"]}]
+		}
 		args: [
-			{name: "version", description: "Exact invowk release tag, e.g. v0.19.0", required: true},
+			{name: "version", validation: "^v[0-9]+\\.[0-9]+\\.[0-9]+$|^v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9A-Za-z.-]+$", description: "Exact invowk release tag, e.g. v0.20.0", required: true},
 		]
 		flags: [
 			{name: "skip_cosign", type: "bool", default_value: "false", description: "Skip the cosign check of checksums.txt when cosign is not installed (prints a warning; do not commit pins made this way unchecked)"},
 		]
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_network])
+			}]
+			timeout: "5m"
 			script: {content: """
 				set -euo pipefail
 				args=("${INVOWK_ARG_VERSION}")
@@ -603,7 +902,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_cst_host])
+			}]
 			script: {content: """
 				exec ./cst doctor "$@"
 				"""}
@@ -616,7 +919,11 @@ cmds: [
 		passthrough: true
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_cst_host])
+			}]
 			script: {content: """
 				exec ./cst status "$@"
 				"""}
@@ -632,7 +939,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_cst_host])
+			}]
 			script: {content: """
 				exec ./cst perf "$@"
 				"""}
@@ -648,7 +959,11 @@ cmds: [
 		}
 		implementations: [{
 			platforms: [{name: "linux"}]
-			runtimes: [{name: "native"}]
+			runtimes: [{
+				name:              "native"
+				env_inherit_mode:  "allow"
+				env_inherit_allow: list.Concat([_env_base, _env_cst_host])
+			}]
 			script: {content: """
 				exec ./cst sync plan "$@"
 				"""}
