@@ -85,7 +85,7 @@ STEAM_PHASES = tuple(SteamPhase)
 def is_item_journal(obj: object) -> TypeIs[ItemJournal]:
     """A journal-<id>.json's JSON has the shape btrfs-bulk writes (kind copy or subvol)."""
     return (
-        isinstance(obj, dict)
+        json_object(obj)
         and has_shape(obj, _ITEM_REQUIRED, _ITEM_OPTIONAL)
         and obj["kind"] in (BulkJournalKind.COPY, BulkJournalKind.SUBVOL)
     )

@@ -1502,7 +1502,7 @@ class CommandRunnerTest(unittest.TestCase):
         self.assertEqual(argv, ["flatpak-spawn", "--host", "--env=LC_ALL=C", "--env=K=v", "cmd", "arg"])
         env = kw["env"]
         assert isinstance(env, dict)
-        self.assertEqual((env["LC_ALL"], env["K"]), ("C", "v"))
+        self.assertEqual((env.get("LC_ALL"), env.get("K")), ("C", "v"))
 
         def on_host(r: core_runner.SubprocessCommandRunner) -> object:
             return r.run(["cmd", "arg"], on_host=True)

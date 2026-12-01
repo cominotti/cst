@@ -335,6 +335,15 @@ python-platform = "linux"
 [tool.ty.terminal]
 error-on-warning = true
 
+[tool.ty.analysis]
+# No escape hatches: `# type: ignore` comments stay inert here too, never
+# fall back on unannotated returns, check literal/final equality strictly,
+# and narrow generic containers strictly instead of turning them into Unknown.
+respect-type-ignore-comments = false
+return-type-inference = "never"
+strict-equality-semantics = true
+strict-generic-narrowing = true
+
 [tool.ty.rules]
 # Every rule is an error (all), also those that are warnings or off by
 # default: missing-type-argument, redundant-condition-strict and the others,

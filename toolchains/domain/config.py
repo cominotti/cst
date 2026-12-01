@@ -236,7 +236,7 @@ def _set_item(d: object, key: str, value: object) -> None:
 
 def dig(data: object, path: Sequence[str]) -> object:
     for k in path:
-        if not isinstance(data, dict) or k not in data:
+        if not json_object(data) or k not in data:
             return None
         data = data[k]
     return data
@@ -269,7 +269,7 @@ def lean_state(path: str, text: str | None) -> LeanState:
     for label_, tpath, key, want, keyline in LEAN_KEYS:
         table = dig(data, tpath)
         item = f"[{label_}] {keyline}"
-        if isinstance(table, dict) and key in table:
+        if json_object(table) and key in table:
             if same_lean_value(key, table[key], want):
                 st["have"].append(item)
             else:

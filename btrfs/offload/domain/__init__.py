@@ -326,12 +326,13 @@ def _forbidden_reason(source_rel: str) -> str | None:
 def _parse_str_tuple(raw: object, field_name: str) -> tuple[tuple[str, ...], str | None]:
     if raw is None:
         return (), None
-    if not isinstance(raw, list) or not all(
-        isinstance(x, str) and x.strip() and not x.strip().startswith("/") for x in raw
-    ):
+    if not isinstance(raw, list):
+        return (), f"{field_name} must be a list of non-empty relative path patterns"
+    items = [x for x in raw if isinstance(x, str) and x.strip() and not x.strip().startswith("/")]
+    if len(items) != len(raw):
         return (), f"{field_name} must be a list of non-empty relative path patterns"
     out: list[str] = []
-    for item in raw:
+    for item in items:
         norm = posixpath.normpath(item.strip())
         if norm in (".", "..") or norm.startswith("../") or "\x00" in norm:
             return (), f"{field_name} contains an unsafe pattern: {item!r}"

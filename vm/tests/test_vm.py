@@ -32,7 +32,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from typing import override
+from typing import Protocol, override
 import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
@@ -122,25 +122,41 @@ def no_real_commands() -> AbstractContextManager[object]:
     return stack
 
 
-def patch_vm(name: str, new: object) -> AbstractContextManager[object]:
-    """Patch `name` in every loaded vm module that has it (the cli groups, adapters,
-    domain), so every caller sees the fake, wherever it lives (a fake virsh must reach
-    vm.cli.status as well as the use cases over vm's VmCommandsPort, COMMANDS_OF_VM:
-    the real one must never run)."""
+class _VirshFake(Protocol):
+    def __call__(self, *args: str, timeout: int = 60, detach: bool | None = None) -> tuple[int, str, str]: ...
+
+
+def _patch_vm_attrs(name: str, new: object) -> tuple[ExitStack, bool]:
     stack = ExitStack()
     found = False
     for mod in [m for n, m in sorted(sys.modules.items()) if n == "vm" or n.startswith("vm.")]:
         if hasattr(mod, name):
             stack.enter_context(mock.patch.object(mod, name, new))
             found = True
-    if name == "virsh" and callable(new):
+    return stack, found
 
-        def port_virsh(args: Sequence[str], timeout: int, *, detach: bool | None) -> object:
-            return new(*args, timeout=timeout, detach=detach)
 
-        stack.enter_context(mock.patch.object(vm_adapters.COMMANDS_OF_VM, "virsh", port_virsh))
+def patch_vm(name: str, new: object) -> AbstractContextManager[object]:
+    """Patch `name` in every loaded vm module that has it (the cli groups, adapters,
+    domain), so every caller sees the fake, wherever it lives."""
+    if name == "virsh":
+        raise ValueError("use patch_virsh for virsh")
+    stack, found = _patch_vm_attrs(name, new)
     if not found:
         raise AttributeError(f"no vm module defines {name}")
+    return stack
+
+
+def patch_virsh(new: _VirshFake) -> AbstractContextManager[object]:
+    """Patch virsh across every loaded vm module and VmCommandsPort."""
+    stack, found = _patch_vm_attrs("virsh", new)
+
+    def port_virsh(args: Sequence[str], timeout: int, *, detach: bool | None) -> object:
+        return new(*args, timeout=timeout, detach=detach)
+
+    stack.enter_context(mock.patch.object(vm_adapters.COMMANDS_OF_VM, "virsh", port_virsh))
+    if not found:
+        raise AttributeError("no vm module defines virsh")
     return stack
 
 
@@ -2070,7 +2086,7 @@ class NocowTest(unittest.TestCase):
             return []
 
         with (
-            patch_vm("virsh", _virsh),
+            patch_virsh(_virsh),
             patch_vm("read_index", _read_index),
         ):
             _rc, out = self.out(vm_cli_status.cmd_status, "win11-devbox", TOOL)
@@ -2743,13 +2759,13 @@ class NoRealCommandsTest(unittest.TestCase):
 
 
 class PatchVmTest(unittest.TestCase):
-    """patch_vm("virsh", fake) reaches every virsh call, also those over the VmCommandsPort."""
+    """patch_virsh(fake) reaches every virsh call, also those over the VmCommandsPort."""
 
     def test_a_fake_virsh_reaches_the_backup_checks(self) -> None:
         def _virsh(*a: str, timeout: int = 60, detach: bool | None = None) -> tuple[int, str, str]:
             return (0, "shut off\n", "") if a[0] == "domstate" else (0, "win\n", "")
 
-        with no_real_commands(), patch_vm("virsh", _virsh), self.assertRaisesRegex(Refused, "managed save"):
+        with no_real_commands(), patch_virsh(_virsh), self.assertRaisesRegex(Refused, "managed save"):
             vm_application_backup.check_shut_off(vm_wiring.vm_commands(), "win")
 
 

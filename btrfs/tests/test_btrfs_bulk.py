@@ -66,9 +66,9 @@ STATE_FIXTURES = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests", "
 
 def loose(value: object) -> dict[str, Any]:
     """A parsed VDF tree or block (or a journal), for a test to poke at freely."""
-    if not isinstance(value, dict):
+    if not isinstance(value, dict) or not all(isinstance(k, str) for k in value):
         raise AssertionError(f"not a block: {value!r}")
-    return value
+    return {k: v for k, v in value.items() if isinstance(k, str)}
 
 
 class Crash(BaseException):

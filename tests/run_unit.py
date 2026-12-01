@@ -712,28 +712,32 @@ def _decode_json(line: str) -> object:
     return json.loads(line)
 
 
-def _str_field(obj: dict[object, object], key: str) -> str:
+def _json_obj(val: object) -> TypeIs[dict[str, object]]:
+    return isinstance(val, dict) and all(isinstance(k, str) for k in val)
+
+
+def _str_field(obj: Mapping[str, object], key: str) -> str:
     val = obj.get(key)
     if not isinstance(val, str):
         raise ValueError(f"expected string for {key!r}")
     return val
 
 
-def _int_field(obj: dict[object, object], key: str) -> int:
+def _int_field(obj: Mapping[str, object], key: str) -> int:
     val = obj.get(key)
     if isinstance(val, bool) or not isinstance(val, int):
         raise ValueError(f"expected int for {key!r}")
     return val
 
 
-def _float_field(obj: dict[object, object], key: str) -> float:
+def _float_field(obj: Mapping[str, object], key: str) -> float:
     val = obj.get(key)
     if not isinstance(val, float):
         raise ValueError(f"expected float for {key!r}")
     return val
 
 
-def _str_list_field(obj: dict[object, object], key: str) -> tuple[str, ...]:
+def _str_list_field(obj: Mapping[str, object], key: str) -> tuple[str, ...]:
     raw = obj.get(key)
     if not isinstance(raw, list):
         raise ValueError(f"expected list for {key!r}")
@@ -745,7 +749,7 @@ def _str_list_field(obj: dict[object, object], key: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _pair_list_field(obj: dict[object, object], key: str) -> tuple[tuple[str, str], ...]:
+def _pair_list_field(obj: Mapping[str, object], key: str) -> tuple[tuple[str, str], ...]:
     raw = obj.get(key)
     if not isinstance(raw, list):
         raise ValueError(f"expected list for {key!r}")
@@ -759,7 +763,7 @@ def _pair_list_field(obj: dict[object, object], key: str) -> tuple[tuple[str, st
 
 def _decode_worker_report(line: str) -> _WorkerReport:
     raw = _decode_json(line)
-    if not isinstance(raw, dict):
+    if not _json_obj(raw):
         raise ValueError("worker reply is not a JSON object")
     return _WorkerReport(
         ran=_int_field(raw, "ran"),
@@ -1231,7 +1235,7 @@ def _run_unit_payload(names: Sequence[str], verbosity: int) -> dict[str, object]
 
 def _handle_worker_line(line: str, verbosity: int) -> dict[str, object]:
     raw = _decode_json(line)
-    if not isinstance(raw, dict):
+    if not _json_obj(raw):
         raise ValueError("worker command is not a JSON object")
     return _run_unit_payload(_str_list_field(raw, "names"), verbosity)
 

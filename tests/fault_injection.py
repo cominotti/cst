@@ -159,6 +159,22 @@ def stub_fsync(test: unittest.TestCase) -> None:
     test.enterContext(mock.patch.object(os, "fsync", _no_fsync))
 
 
+class FaultyOsCall:
+    """One named `os` call wrapped by `FaultyOs`."""
+
+    def __init__(self, plan: FaultPlan, point: str, real: Callable[..., object], *, kill_only: bool) -> None:
+        self._plan = plan
+        self._point = point
+        self._real = real
+        self._kill_only = kill_only
+
+    def __call__(self, *args: object, **kw: object) -> object:
+        effect = functools.partial(self._real, *args, **kw)
+        if self._kill_only:
+            return self._plan.step(self._point, effect, lambda _err: effect())
+        return self._plan.step(self._point, effect)
+
+
 class FaultyOs:
     """The os module as an adapter module sees it, with the functions named in names through plan
     (the point is "os.NAME"); every other attribute is os's own.
@@ -182,14 +198,7 @@ class FaultyOs:
         real = getattr(os, name)
         if name not in self.names:
             return real
-
-        def faulty(*args: object, **kw: object) -> object:
-            effect = functools.partial(real, *args, **kw)
-            if self.kill_only:
-                return self.plan.step(f"os.{name}", effect, lambda _err: effect())
-            return self.plan.step(f"os.{name}", effect)
-
-        return faulty
+        return FaultyOsCall(self.plan, f"os.{name}", real, kill_only=self.kill_only)
 
 
 def _joined(argv: Sequence[str]) -> str:

@@ -71,7 +71,21 @@ FORMAT_SUPPRESSION = re.compile(r"#\s*(?:fmt\s*:\s*(?:skip|off|on)|yapf\s*:\s*(?
 # The [tool.ty] settings the gate allows, as "table.key". Any other one could
 # take files or diagnostics out of ty's check (src.exclude, overrides, a rule
 # set to "ignore", analysis.allowed-unresolved-imports, ...).
-TY_SETTINGS = frozenset({"environment.python-platform", "src.include", "terminal.error-on-warning"})
+# The strict `[tool.ty.analysis]` settings required across the whole codebase.
+TY_STRICT_ANALYSIS: dict[str, object] = {
+    "respect-type-ignore-comments": False,
+    "return-type-inference": "never",
+    "strict-equality-semantics": True,
+    "strict-generic-narrowing": True,
+}
+TY_SETTINGS = frozenset(
+    {
+        "environment.python-platform",
+        "src.include",
+        "terminal.error-on-warning",
+        *(f"analysis.{key}" for key in TY_STRICT_ANALYSIS),
+    }
+)
 # The allowed settings that may hold one value only.
 TY_VALUES: dict[str, object] = {"environment.python-platform": "linux"}
 
@@ -342,6 +356,10 @@ def ty_setting_problems(conf: Mapping[str, Any], files: Iterable[str]) -> list[s
             )
     if ty.get("terminal", {}).get("error-on-warning") is not True:
         out.append("[tool.ty.terminal] error-on-warning must be true, or a ty warning no longer fails the gate")
+    analysis = ty.get("analysis", {})
+    for key, want in sorted(TY_STRICT_ANALYSIS.items()):
+        if not isinstance(analysis, dict) or key not in analysis or analysis[key] != want:
+            out.append(f"[tool.ty.analysis] {key} must be {want!r}, or strict checks no longer fail the gate")
     return out
 
 
@@ -527,10 +545,21 @@ class PythonFilesTest(unittest.TestCase):
         def conf(
             terminal: Mapping[str, object] | None = None,
             src: Mapping[str, object] | None = None,
+            analysis: Mapping[str, object] | None = None,
             **more: object,
         ) -> dict[str, Any]:
             terminal = {"error-on-warning": True} if terminal is None else terminal
-            return {"tool": {"ty": {"terminal": terminal, "src": src or {"include": ["a.py"]}, **more}}}
+            analysis = dict(TY_STRICT_ANALYSIS) if analysis is None else analysis
+            return {
+                "tool": {
+                    "ty": {
+                        "terminal": terminal,
+                        "src": src or {"include": ["a.py"]},
+                        "analysis": analysis,
+                        **more,
+                    }
+                }
+            }
 
         self.assertEqual(ty_setting_problems(conf(), ["a.py", "pyproject.toml"]), [])
         # ty's folder walk honours .ignore files, which git knows nothing of.
@@ -557,7 +586,10 @@ class PythonFilesTest(unittest.TestCase):
         for name, bad in (
             ("src.exclude", conf(src={"include": ["a.py"], "exclude": ["a.py"]})),
             ("overrides", conf(overrides=[{"include": ["a.py"], "rules": {"all": "ignore"}}])),
-            ("analysis.allowed-unresolved-imports", conf(analysis={"allowed-unresolved-imports": ["x"]})),
+            (
+                "analysis.allowed-unresolved-imports",
+                conf(analysis={**TY_STRICT_ANALYSIS, "allowed-unresolved-imports": ["x"]}),
+            ),
         ):
             with self.subTest(name=name):
                 self.assertEqual(
@@ -618,6 +650,27 @@ class PythonFilesTest(unittest.TestCase):
                 self.assertEqual(
                     ty_setting_problems(conf(terminal=terminal), ["a.py"]),
                     ["[tool.ty.terminal] error-on-warning must be true, or a ty warning no longer fails the gate"],
+                )
+        bad_analysis_values: dict[str, object] = {
+            "respect-type-ignore-comments": True,
+            "return-type-inference": "partial",
+            "strict-equality-semantics": False,
+            "strict-generic-narrowing": False,
+        }
+        for key, bad_val in bad_analysis_values.items():
+            want = TY_STRICT_ANALYSIS[key]
+            with self.subTest(analysis_missing=key):
+                missing = dict(TY_STRICT_ANALYSIS)
+                del missing[key]
+                self.assertEqual(
+                    ty_setting_problems(conf(analysis=missing), ["a.py"]),
+                    [f"[tool.ty.analysis] {key} must be {want!r}, or strict checks no longer fail the gate"],
+                )
+            with self.subTest(analysis_bad=key):
+                loosened = {**TY_STRICT_ANALYSIS, key: bad_val}
+                self.assertEqual(
+                    ty_setting_problems(conf(analysis=loosened), ["a.py"]),
+                    [f"[tool.ty.analysis] {key} must be {want!r}, or strict checks no longer fail the gate"],
                 )
 
     def test_ignore_comments(self) -> None:

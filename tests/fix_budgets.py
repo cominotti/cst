@@ -160,7 +160,7 @@ def plan_table(table: Table, current: Mapping[str, object], measured: Measured) 
         changes = [f"{k!r}: deleted (no longer needed)" for k in current if k not in need]
         above = [f"{k!r}: needed but not in the table (the gate fails)" for k in sorted(need - set(current))]
         return Plan(table, new, changes, above)
-    if not isinstance(measured, Mapping):
+    if isinstance(measured, AbstractSet) or not isinstance(measured, Mapping):
         raise ValueError(f"{table.name}: a {table.kind} table needs measured numbers")
     numbers = _numbers(table.name, current)
     low = lowered(measured, numbers, default=table.default, keep_keys=table.kind == "ceiling")

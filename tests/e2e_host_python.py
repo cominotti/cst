@@ -399,7 +399,7 @@ def _run_time_imports(tree: ast.Module) -> list[tuple[int, str]]:
     return sorted(
         (node.lineno, name)
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and (name := _dotted(node.func, bound)) in _RUN_TIME_IMPORTS
+        if isinstance(node, ast.Call) and (name := _dotted(node.func, bound)) is not None and name in _RUN_TIME_IMPORTS
     )
 
 

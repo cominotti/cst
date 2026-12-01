@@ -343,16 +343,13 @@ class GcStateFiles:
         except OSError, ValueError:
             st = None
         if json_object(st) and stored_version(STATE_FORMAT, self.paths.last_used, st) is not None:
-            images, since = st.get("images"), number_or_none(st.get("since"))
+            raw_images, since = st.get("images"), number_or_none(st.get("since"))
             heartbeat = number_or_none(st.get("heartbeat", 0))
             # a value that is not a time: not a state docker-gc wrote
-            if (
-                isinstance(images, dict)
-                and since is not None
-                and heartbeat is not None
-                and all(number_or_none(v) is not None for v in images.values())
-            ):
-                return GcState(since=since, images=images, heartbeat=heartbeat)
+            if json_object(raw_images) and since is not None and heartbeat is not None:
+                images = {k: num for k, v in raw_images.items() if (num := number_or_none(v)) is not None}
+                if len(images) == len(raw_images):
+                    return GcState(since=since, images=images, heartbeat=heartbeat)
         return GcState(since=time.time(), images={}, heartbeat=0)
 
     def save_state(self, state: GcState) -> None:

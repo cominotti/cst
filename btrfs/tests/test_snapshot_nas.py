@@ -286,7 +286,8 @@ class BackupTest(Base):
                 # The check also gets the file its output is copied to (RESTIC_CAPTURE, a
                 # variable of the script that bash exports to the commands of restic_run).
                 if call[1] == "check":
-                    capture = str(env["RESTIC_CAPTURE"])
+                    self.assertIn("RESTIC_CAPTURE", env)
+                    capture = str(env.get("RESTIC_CAPTURE"))
                     self.assertTrue(capture.startswith(self.env["TMPDIR"] + "/tmp."), capture)
                     self.assertFalse(os.path.exists(capture))
                     extra = {"RESTIC_CAPTURE": capture}

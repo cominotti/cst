@@ -575,12 +575,17 @@ repository:
 - **Nothing else switches ty off**: the test also fails when a `ty.toml`
   exists at the top of the repository (ty would read it instead of
   `pyproject.toml`), when `[tool.ty]` sets anything but `src.include`,
-  `terminal.error-on-warning`, `environment.python-platform` (only
-  `"linux"`) and rules raised to `"error"` (such as
-  `src.exclude`, `overrides`, a rule set to `"warn"` or `"ignore"`, or
+  `terminal.error-on-warning`, the four strict `analysis` keys below,
+  `environment.python-platform` (only `"linux"`) and rules raised to `"error"`
+  (such as `src.exclude`, `overrides`, a rule set to `"warn"` or `"ignore"`, or
   `analysis.allowed-unresolved-imports`), when `error-on-warning` is not
-  `true`, and when a ty-gated file has a `ty: ignore` or `type: ignore`
-  comment.
+  `true`, when any strict `analysis` setting is missing or loosened, and when
+  a ty-gated file has a `ty: ignore` or `type: ignore` comment.
+- **`[tool.ty.analysis]`** turns off ignore-comment suppression
+  (`respect-type-ignore-comments = false`), disables inference on unannotated
+  returns (`return-type-inference = "never"`), and enables strict checks for
+  equality and generic narrowing (`strict-equality-semantics = true`,
+  `strict-generic-narrowing = true`).
 - **`[tool.ty.environment] python-platform = "linux"`**: ty checks the code
   for Linux, wherever ty runs. Its default is the platform it runs on, and
   with every platform (`--python-platform all`) it reports a few hundred
