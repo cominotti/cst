@@ -3251,8 +3251,8 @@ def default_virsh(
     return 0, "", ""
 
 
-class NasMergeBackAndStrayTest(unittest.TestCase):
-    """Untested merge-back failure and partial-switch overlay cleanup paths in vm.application.nas."""
+class _NasBackupFixtureTest(unittest.TestCase):
+    """Shared NasBackup test double factory and default settings."""
 
     def _cfg(self) -> vm_domain.VmSettings:
         return vm_wiring.vm_settings({"CST_VM_NOW": str(NOW), "CST_PROG": "cst vm", "CST_VM_NONROOT_OK": "1"})
@@ -3292,6 +3292,30 @@ class NasMergeBackAndStrayTest(unittest.TestCase):
             root=True,
         )
         return port, commands, store, signals, alerts
+
+    def _timeout_hook(
+        self, switched: Mapping[str, str], made: Sequence[str]
+    ) -> Callable[
+        [Sequence[str], FakeNasCommands, FakeNasSignals, dict[str, str], FakeNasStore], tuple[int, str, str] | None
+    ]:
+        def hook(
+            args: Sequence[str],
+            _cmds: FakeNasCommands,
+            _sigs: FakeNasSignals,
+            live: dict[str, str],
+            store: FakeNasStore,
+        ) -> tuple[int, str, str] | None:
+            if args[0] == "snapshot-create-as":
+                store.overlays.update(made)
+                live.update(switched)
+                return 124, "", ""  # virsh's timeout: no answer
+            return None
+
+        return hook
+
+
+class NasMergeBackAndStrayTest(_NasBackupFixtureTest):
+    """Untested merge-back failure and partial-switch overlay cleanup paths in vm.application.nas."""
 
     def test_find_overlays_raises_with_known_overlay_still_commits_and_reports_backup_failure(self) -> None:
         disk_a = "/img/a.qcow2"
@@ -3543,13 +3567,11 @@ class _StopAtHeldEnd(FakeNasSignals):
         return _HeldStop() if self.helds == 1 else contextlib.nullcontext()
 
 
-class NasHeldStopDropTest(unittest.TestCase):
+class NasHeldStopDropTest(_NasBackupFixtureTest):
     """A stop held through a settled snapshot call that left some disks unswitched is raised once the files
     of those disks are dropped (in the held block): none stays behind for a disk libvirt never used. An
     unsettled answer drops nothing (libvirt may still switch), nor does a poll that failed."""
 
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
     disk_a, disk_b = "/img/a.qcow2", "/img/b.qcow2"
     overlay_a = f"{disk_a}{vm_domain.OVERLAY_MARK}{STAMP}"
     overlay_b = f"{disk_b}{vm_domain.OVERLAY_MARK}{STAMP}"
@@ -3632,32 +3654,9 @@ class FakeNasMovingClock(FakeNasClock):
         self.t += seconds
 
 
-class NasUnclearSnapshotTest(unittest.TestCase):
+class NasUnclearSnapshotTest(_NasBackupFixtureTest):
     """A snapshot whose outcome stays unclear (virsh timed out, a disk never showed its overlay) alerts and
     names the overlay files however the read ends: libvirt may still switch a disk to one."""
-
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
-
-    def _timeout_hook(
-        self, switched: Mapping[str, str], made: Sequence[str]
-    ) -> Callable[
-        [Sequence[str], FakeNasCommands, FakeNasSignals, dict[str, str], FakeNasStore], tuple[int, str, str] | None
-    ]:
-        def hook(
-            args: Sequence[str],
-            _cmds: FakeNasCommands,
-            _sigs: FakeNasSignals,
-            live: dict[str, str],
-            store: FakeNasStore,
-        ) -> tuple[int, str, str] | None:
-            if args[0] == "snapshot-create-as":
-                store.overlays.update(made)
-                live.update(switched)
-                return 124, "", ""  # virsh's timeout: no answer
-            return None
-
-        return hook
 
     def test_a_stop_held_through_an_unclear_snapshot_still_alerts_and_names_the_overlay(self) -> None:
         disk_a = "/img/a.qcow2"
@@ -3733,13 +3732,10 @@ class NasUnclearSnapshotTest(unittest.TestCase):
         self.assertTrue(store.exists(overlay_b))
 
 
-class NasRecoveryLinesTest(unittest.TestCase):
+class NasRecoveryLinesTest(_NasBackupFixtureTest):
     """DISK NOT MERGED BACK gives the commands only for the disks still on an overlay: one the merge
     back put back (both listings show its image, its overlay removed) is not named again."""
 
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
-    _timeout_hook = NasUnclearSnapshotTest._timeout_hook
     disk_a, disk_b = "/img/a.qcow2", "/img/b.qcow2"
     overlay_a = f"{disk_a}{vm_domain.OVERLAY_MARK}{STAMP}"
     overlay_b = f"{disk_b}{vm_domain.OVERLAY_MARK}{STAMP}"
@@ -3813,12 +3809,10 @@ class NasRecoveryLinesTest(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
 
 
-class NasHeldStopThawTest(unittest.TestCase):
+class NasHeldStopThawTest(_NasBackupFixtureTest):
     """A stop held through a quiesced snapshot call is raised when the held block ends: the best-effort
     domfsthaw still runs before it whenever the call did not settle the guest's freeze."""
 
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
     disk_a = "/img/a.qcow2"
     overlay_a = f"{disk_a}{vm_domain.OVERLAY_MARK}{STAMP}"
 
@@ -3901,14 +3895,12 @@ def _contexts(e: BaseException) -> list[type[BaseException]]:
     return found
 
 
-class NasStopAfterSnapshotTest(unittest.TestCase):
+class NasStopAfterSnapshotTest(_NasBackupFixtureTest):
     """A stop that ended restic once restic had written its snapshot (StopAfterSnapshot, with restic's exit
     status and summary): a torn snapshot is recorded before the stop is raised, with no forget (the next
     run's), or named when the record fails; a good answer of a shut-off VM is checked first; the overlays
     are merged back."""
 
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
     disk_a = "/img/a.qcow2"
 
     def _run(
@@ -4443,13 +4435,11 @@ class PendingStopsMatchSignalsHeldTest(unittest.TestCase):
         self.assertEqual(signals.depth, 0)
 
 
-class NasStopHeldFromAnswerTest(unittest.TestCase):
+class NasStopHeldFromAnswerTest(_NasBackupFixtureTest):
     """From restic's answer with a snapshot on, a stop waits (the staged files' removal, the shut-off VM's
     check) until a torn snapshot is recorded or the check is done: it never leaves a torn snapshot neither
     recorded nor named."""
 
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
     disk_a = "/img/a.qcow2"
 
     def _shut_off(self, *, started: bool) -> tuple[str, FakeNasStore, FakeNasRestic, int, int]:
@@ -4651,13 +4641,11 @@ class NasStopHeldFromAnswerTest(unittest.TestCase):
                 self.assertEqual([c[0] for c in restic.calls], ["cat"], "restic_ready only")
 
 
-class NasStopAfterTheMergeBackTest(unittest.TestCase):
+class NasStopAfterTheMergeBackTest(_NasBackupFixtureTest):
     """A stop after a good read's merge back (in the retention, the index's listing or its write) ends the
     run only once the snapshot is indexed, with no listing: else the next run names that backup as a
     snapshot no record names."""
 
-    _cfg = NasMergeBackAndStrayTest._cfg
-    _make_backup = NasMergeBackAndStrayTest._make_backup
     disk_a = "/img/a.qcow2"
 
     def _run(self, where: str) -> tuple[BaseException, FakeNasStore, list[list[str]], FakeNasOut]:

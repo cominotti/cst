@@ -16,7 +16,7 @@ version = "0"
 requires-python = ">=3.15"
 
 [dependency-groups]
-dev = ["ruff==0.17.5", "ty==0.0.104", "zizmor==1.32.0"]
+dev = ["ruff==0.17.5", "ty==1.0.0", "zizmor==1.32.0"]
 mutation = ["cosmic-ray==8.9.0"]
 coverage = ["coverage==7.17.3"]
 mbt = ["hypothesis==6.170.17"]

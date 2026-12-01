@@ -10,14 +10,14 @@ are not part of CST: nothing installed on the machine uses them.
 |---|---|---|
 | [uv](https://docs.astral.sh/uv/) 0.12.0 | installs the tools below, at the exact versions in `uv.lock`, into a virtual environment outside the checkout | `.github/workflows/ci.yml` (CI); any uv 0.12 or later locally (`required-version` in `pyproject.toml`) |
 | [ruff](https://docs.astral.sh/ruff/) 0.17.5 | linter: unused or undefined names, likely bugs, old syntax, syntax errors, `subprocess.run` without `check=`; missing type annotations (every Python file). Formatter: one layout for all Python code | `pyproject.toml`, `uv.lock` |
-| [ty](https://docs.astral.sh/ty/) 0.0.104 | type checker | `pyproject.toml`, `uv.lock` |
+| [ty](https://docs.astral.sh/ty/) 1.0.0 | type checker | `pyproject.toml`, `uv.lock` |
 | [zizmor](https://docs.zizmor.sh/) 1.32.0 | audit of the workflows, the composite actions and `dependabot.yml` in `.github` (see "The workflow audit") | `pyproject.toml`, `uv.lock` |
 | [coverage.py](https://coverage.readthedocs.io/) 7.17.3 | statement and branch coverage of the unit suite, for `invowk cmd test coverage` (its own `coverage` group; the nightly runs it; see "Coverage") | `pyproject.toml`, `uv.lock` |
 | [Hypothesis](https://hypothesis.readthedocs.io/) 6.170.17 | property and state-machine tests of `tests/mbt`, for `invowk cmd test mbt` (its own `mbt` group; CI runs it on every pull request and in the nightly; see "Property and model-based tests") | `pyproject.toml`, `uv.lock` |
 | [cosmic-ray](https://cosmic-ray.readthedocs.io/) 8.9.0 | mutation testing, for the optional `invowk cmd test mutation` (its own `mutation` group; CI does not install it; see "Mutation testing") | `pyproject.toml`, `uv.lock` |
 | [Quint](https://quint-lang.org/) 0.33.1, [Apalache](https://apalache-mc.org/) 0.62.4 (its jar also runs TLC), Quint's evaluator 0.7.1 | model checking of the Quint specs with TLC, and the traces their replay tests read, for the optional `invowk cmd test quint` (not through uv: npm and two downloads checked by SHA-256, in `~/.cache/cst-quint`; see "Model checking with Quint") | `tests/quint/package.json` and `package-lock.json`; `tests/quint/cst-quint` (the two downloads) |
 
-**ty is beta.** Its versions are 0.0.x and a new one can report new errors on
+**ty is pinned.** Even minor or patch releases can report new errors on
 unchanged code. That is why it is pinned exactly and upgraded on purpose (see
 "Upgrading a pin").
 
