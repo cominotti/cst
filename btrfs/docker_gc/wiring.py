@@ -10,7 +10,7 @@ import os
 
 from btrfs.docker_gc.adapters import DockerCli, GcHost, GcSettingsFile, GcStateFiles, TerminalConsole
 from btrfs.docker_gc.application import DockerGc
-from btrfs.docker_gc.domain import GcPaths, GcSettings
+from btrfs.docker_gc.domain import BUILD_CACHE_SIZE_KEY, GcPaths, GcSettings
 from cst_core.adapters import SystemClockAdapter
 from cst_core.adapters.runner import HostExecutionContext, SubprocessCommandRunner
 from cst_core.adapters.runtime import restore_default_signals as _restore_default_signals
@@ -72,6 +72,7 @@ def build_docker_gc(env: Mapping[str, str] | None = None) -> DockerGc:
         paths=paths,
         notifier=ServiceNotifier.from_environ(values),
         protect_env=values.get("DOCKER_GC_PROTECT"),
+        build_cache_max_size_env=values.get(BUILD_CACHE_SIZE_KEY),
         in_container=runs_in_container(values),
         named_files="DOCKER_GC_CONF" in values and "DOCKER_GC_INSTALLED" in values,
     )

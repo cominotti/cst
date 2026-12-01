@@ -2931,7 +2931,7 @@ echo E2E-OK
             if systemctl start docker-gc.service; then echo "a settings file it cannot read did not stop the run" >&2; exit 1; fi
             [[ "$(systemctl show -P ExecMainStatus docker-gc.service)" == 78 ]] || { journal docker-gc.service; exit 1; }
             journalctl -q --no-pager -o cat -u docker-gc.service --since "@$t_bad" |
-                grep -qF "$conf line 9: DOCKER_GC_PROTCT: unknown setting" || { journal docker-gc.service; exit 1; }
+                grep -qE "$conf line [0-9]+: DOCKER_GC_PROTCT: unknown setting" || { journal docker-gc.service; exit 1; }
             printf 'DOCKER_GC_PROTECT=e2e-registry.example\n' >"$conf"
             systemctl reset-failed docker-gc.service
             rm -f "$state/last-run.json"

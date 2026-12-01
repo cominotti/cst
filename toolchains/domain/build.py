@@ -24,9 +24,8 @@ from toolchains.domain.common import (
     ago,
     gib,
     parse_bool,
-    parse_duration,
+    parse_cache_bounds,
     parse_off_or_duration,
-    parse_size,
     span,
     tilde,
 )
@@ -83,19 +82,14 @@ class RustPolicy:
     def parse(vals: Mapping[str, str], prefix: str) -> RustPolicy:
         """The policy from {SETTING: raw value}; ConfigError for a bad value, or for a rule
         that contradicts another."""
+        max_idle, max_total, min_keep = parse_cache_bounds(vals, prefix, MIN_KEEP_FLOOR)
         pol = RustPolicy(
-            max_idle=parse_duration(vals["MAX_IDLE"]),
-            max_total=parse_size(vals["MAX_TOTAL"]),
-            min_keep=parse_duration(vals["MIN_KEEP"]),
+            max_idle=max_idle,
+            max_total=max_total,
+            min_keep=min_keep,
             orphans=parse_bool(vals["ORPHANS"]),
             incremental_idle=parse_off_or_duration(vals["INCREMENTAL_IDLE"]),
         )
-        if pol.min_keep < MIN_KEEP_FLOOR:
-            raise ConfigError(f"{prefix}_MIN_KEEP={vals['MIN_KEEP']} is below the floor of 15m")
-        if pol.max_idle < pol.min_keep:
-            raise ConfigError(
-                f"{prefix}_MAX_IDLE={vals['MAX_IDLE']} is shorter than {prefix}_MIN_KEEP={vals['MIN_KEEP']}"
-            )
         if pol.incremental_idle and pol.incremental_idle < pol.min_keep:
             raise ConfigError(
                 f"{prefix}_INCREMENTAL_IDLE={vals['INCREMENTAL_IDLE']} is shorter than "
@@ -293,6 +287,7 @@ def merge_users(*maps: Mapping[str, Sequence[tuple[int | str, str]]]) -> dict[st
 # folder it uses (`cargo metadata --offline --no-deps`, never a download, never
 # a dependency resolution). If any step fails, nothing is an orphan in that run.
 WORKSPACE_REL = "Workspace"
+CARGO_SCRATCHPAD_REL: Final = "Scratchpad"
 # Folders never walked (neither for repositories nor for Cargo.toml files).
 # Hidden folders are skipped too; worktrees inside them (.claude/worktrees/...)
 # are still found, through `git worktree list`.

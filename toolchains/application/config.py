@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 from cst_core.domain.files import OwnedState
 from cst_core.ports import WriteFailed
+from toolchains.application.go_env import go_env_apply, go_env_lines
+from toolchains.application.uv_config import uv_apply, uv_line, uv_state
 from toolchains.domain.build import HASH_VAR, ROOT_REL, TMPFS_ROOT_REL, expected_template, expected_tmpfs_template
 from toolchains.domain.common import (
     CONF_REL,
@@ -29,24 +31,24 @@ from toolchains.domain.config import (
     CARGO_CFG_REL,
     CARGO_HAS_BUILD,
     CARGO_HAS_BUILD_DIR,
-    BuildDirState,
-    ConfigLine,
-    ConfigMark,
-    ConfigTool,
-    ConfigView,
-    IncrementalState,
     LEAN_REBUILD,
-    LeanState,
     SCCACHE_REBUILD,
-    SccacheInstallMethod,
-    SccacheState,
-    ToolSettingState,
     UV_CFG_REL,
     UV_HAS_LINK_MODE,
     UV_HAS_TABLE,
     UV_TEXT,
     WRAPPER_NAME,
     WRAPPER_REL,
+    BuildDirState,
+    ConfigLine,
+    ConfigMark,
+    ConfigTool,
+    ConfigView,
+    IncrementalState,
+    LeanState,
+    SccacheInstallMethod,
+    SccacheState,
+    ToolSettingState,
     WrapperValues,
     build_dir_state,
     cargo_text,
@@ -661,17 +663,6 @@ class ToolConfig:
             out = (ConfigMark.WRITE, shown, f'[build] build-dir = "~/{rel}/{HASH_VAR}"{fix}')
         return out
 
-    def _uv_state(self) -> tuple[str, ToolSettingState]:
-        path = os.path.join(self.home, UV_CFG_REL)
-        text = self.files.read_settings(path)
-        if text is None:
-            return path, ToolSettingState.UNREADABLE
-        if UV_HAS_LINK_MODE.search(text):
-            return path, ToolSettingState.SET
-        if UV_HAS_TABLE.search(text):
-            return path, ToolSettingState.BY_HAND
-        return path, ToolSettingState.WRITE
-
     def lines(
         self,
         verb: ConfigView,
@@ -682,11 +673,12 @@ class ToolConfig:
         """The plan or status lines of the settings (lean, sccache: the explicit
         flags)."""
         bd, want, using_tmpfs, refusal = self._cargo_build_dir(settings)
-        uv_path, uv_st = self._uv_state()
+        uv_path, uv_st = uv_state(self.home, self.files)
         out: list[ConfigLine] = [
             self._cargo_line_from_state(bd, verb, using_tmpfs=using_tmpfs, want=want, refusal=refusal),
-            self._uv_line(uv_st, tilde(uv_path, self.home), verb),
+            uv_line(uv_st, tilde(uv_path, self.home), verb, self.prog),
         ]
+        out += go_env_lines(self.home, self.prog, self.files, verb, settings)
         out += self.lean_lines(verb, settings, lean)
         out += self.incremental_lines(verb, settings)
         out += self.sccache_lines(verb, settings, sccache)
@@ -733,40 +725,6 @@ class ToolConfig:
         self.out.say(f"written:   {path} (build-dir -> ~/{rel}/{HASH_VAR})")
         return 0
 
-    def _uv_apply(self, path: str, st: ToolSettingState) -> int:
-        if st == ToolSettingState.UNREADABLE:
-            self.out.say(f"{NAME}: cannot read {path}: left as it is", 3, err=True)
-            return 1
-        if st == ToolSettingState.SET:
-            self.out.say(f"kept:      {path} (link-mode already set)")
-            return 0
-        if st == ToolSettingState.BY_HAND:
-            self.out.say(f'NOTE: {path} has tables: add link-mode = "clone" at its top by hand', 5, err=True)
-            return 0
-        err = self.files.append(path, UV_TEXT)
-        if err:
-            self.out.say(f"{NAME}: cannot write {path}: {err}: left as it is", 3, err=True)
-            return 1
-        self.out.say(f"written:   {path}")
-        return 0
-
-    def _uv_line(self, st: ToolSettingState, shown: str, verb: ConfigView) -> ConfigLine:
-        """The line of uv's link-mode in its config SHOWN, in state ST."""
-        match st:
-            case ToolSettingState.SET:
-                return (ConfigMark.OK, shown, "link-mode already set")
-            case ToolSettingState.BY_HAND:
-                return (ConfigMark.BY_HAND, shown, 'has tables: add link-mode = "clone" at its top yourself')
-            case ToolSettingState.WRITE:
-                return (
-                    ConfigMark.WRITE,
-                    shown,
-                    'link-mode = "clone" (hardlinks cannot cross subvolumes)'
-                    + ("" if verb == ConfigView.PLAN else f" (missing: {self.prog} config apply)"),
-                )
-            case _:
-                return (ConfigMark.UNKNOWN, shown, CANNOT_READ)
-
     def run(self, action: ToolchainsAction, lean: bool | None = None, sccache: bool | None = None) -> int:
         settings: Settings | None
         try:
@@ -791,8 +749,9 @@ class ToolConfig:
             return 0
         bd, want, using_tmpfs, refusal = self._cargo_build_dir(settings)
         rc = self._cargo_apply(bd, want=want, using_tmpfs=using_tmpfs, refusal=refusal)
-        uv_path, uv_st = self._uv_state()
-        rc = max(rc, self._uv_apply(uv_path, uv_st))
+        uv_path, uv_st = uv_state(self.home, self.files)
+        rc = max(rc, uv_apply(self.files, self.out, uv_path, uv_st))
+        rc = max(rc, go_env_apply(self.home, self.files, self.out, settings))
         rc = max(rc, self.lean_apply(settings, lean))
         rc = max(rc, self.incremental_apply(settings))
         return max(rc, self.sccache_apply(settings, sccache))

@@ -566,12 +566,18 @@ class ToolConfigAndBuildTreeTmpfsTest(unittest.TestCase):
         with open(cargo_cfg, "w", encoding="utf-8") as fh:
             fh.write(f'[build]\nbuild-dir = "{tcd_build.expected_tmpfs_template(self.home)}"\n')
         out = tc_program.RunOutput(self.home, journal=False)
+        from toolchains.adapters.go_cache import GoCacheAdapter
         from toolchains.application.prune import TargetPorts
         from toolchains.adapters.uv import UvTool
 
         tree = tc_build_tree.CargoBuildTree(self.home, "cst toolchains", Limits(), SystemClockAdapter(), procs=list)
         machine = TargetPorts(
-            tree, UvTool(self.home), tc_home_files.RunSummaries(self.home, out), out, SystemClockAdapter()
+            tree,
+            UvTool(self.home),
+            GoCacheAdapter(self.home),
+            tc_home_files.RunSummaries(self.home, out),
+            out,
+            SystemClockAdapter(),
         )
         s = self._settings("auto")
         rb = tca_rust_build.RustBuild(self.home, NOW, s.rust, machine, Limits())

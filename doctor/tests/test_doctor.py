@@ -184,6 +184,11 @@ echo "gsettings $*" >>"$STUB_LOG"
 [ -n "$FIX_GSETTINGS" ] && [ -x "$FIX_GSETTINGS" ] && exec "$FIX_GSETTINGS" "$@"
 exit 1
 """
+JOURNALCTL = """#!/bin/sh
+echo "journalctl $*" >>"$STUB_LOG"
+[ -n "$FIX_JOURNALCTL" ] && [ -f "$FIX_JOURNALCTL" ] && exec cat "$FIX_JOURNALCTL"
+exit 0
+"""
 
 
 def _load_tool_doc() -> str:
@@ -200,6 +205,7 @@ _STUB_BODIES: Final[dict[str, str]] = {
     "flatpak-spawn": FLATPAK_SPAWN,
     "virsh": VIRSH,
     "gsettings": GSETTINGS,
+    "journalctl": JOURNALCTL,
 }
 
 
@@ -320,6 +326,11 @@ def _stub_gsettings(
     return 1, "", ""
 
 
+def _stub_journalctl(_args: Sequence[str], env: Mapping[str, str], decode_errors: DecodeErrors) -> tuple[int, str, str]:
+    path = env.get("FIX_JOURNALCTL", "")
+    return _cat_stub_file(path, decode_errors) if path and os.path.isfile(path) else (0, "", "")
+
+
 _STUB_HANDLERS: Final[dict[str, Callable[[Sequence[str], Mapping[str, str], DecodeErrors], tuple[int, str, str]]]] = {
     "rpm-ostree": _stub_rpm_ostree,
     "systemctl": _stub_systemctl,
@@ -327,6 +338,7 @@ _STUB_HANDLERS: Final[dict[str, Callable[[Sequence[str], Mapping[str, str], Deco
     "stat": _stub_stat,
     "virsh": _stub_virsh,
     "gsettings": _stub_gsettings,
+    "journalctl": _stub_journalctl,
 }
 
 
@@ -480,6 +492,7 @@ class Scratch(unittest.TestCase):
             ("flatpak-spawn", FLATPAK_SPAWN),
             ("virsh", VIRSH),
             ("gsettings", GSETTINGS),
+            ("journalctl", JOURNALCTL),
         ):
             p = os.path.join(self.bin, name)
             with open(p, "w") as f:
@@ -515,6 +528,7 @@ class Scratch(unittest.TestCase):
             "FIX_STATFS": os.path.join(self.tmp, "statfs.out"),
             "FIX_VIRSH": "",
             "FIX_SHOW": os.path.join(self.tmp, "show"),
+            "FIX_JOURNALCTL": os.path.join(self.tmp, "journalctl.out"),
         }
 
     def status(self, name: str) -> None:
@@ -601,6 +615,7 @@ class Scratch(unittest.TestCase):
             "systemctl show --state=loaded -p Id -p LoadState -p NeedDaemonReload ",
             "systemctl --user show --state=loaded -p Id -p LoadState -p NeedDaemonReload ",
             "systemctl --user show -p UnitPath --value",
+            "journalctl --since 24 hours ago MESSAGE_ID=",
         )
         for c in self.calls():
             self.assertTrue(c.startswith(allowed), f"unexpected call: {c}")
@@ -974,6 +989,69 @@ class ServicesTest(Scratch):
         res = list(doc_services.check_user_units(host))
         self.assertEqual(res[0].status, doc_domain.INFO)
         self.assertIn("running as root", res[0].message)
+
+    def _make_journal_files(self, names_and_ages: Sequence[tuple[str, int]]) -> None:
+        mdir = os.path.join(self.root, "var", "log", "journal", "m1")
+        os.makedirs(mdir, exist_ok=True)
+        for name, age in names_and_ages:
+            p = os.path.join(mdir, name)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("")
+            mtime = NOW - age
+            os.utime(p, (mtime, mtime))
+
+    def test_journal_flood_ok_with_clean_persistent_store(self) -> None:
+        self._make_journal_files([("system.journal", 60), ("user-1000.journal", 60), ("user-1000@old.journal", 90000)])
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(
+            "  ok     journal volume: no rate-limit suppressions or excessive rotations in the last 24h", r.stdout
+        )
+
+    def test_journal_flood_warns_on_suppressions_and_rotations(self) -> None:
+        self._make_journal_files(
+            [
+                ("user-1000.journal", 60),
+                ("user-1000@1.journal", 120),
+                ("user-1000@2.journal", 240),
+                ("user-1000@3.journal", 360),
+                ("user-1000@4.journal", 480),
+            ]
+        )
+        with open(self.env["FIX_JOURNALCTL"], "w", encoding="utf-8") as fh:
+            fh.write(
+                "Suppressed 1200 messages from /user.slice/user-1000.slice/app-flatpak-com.valvesoftware.Steam-1.scope\n"
+                "Suppressed 800 messages from /user.slice/user-1000.slice/app-flatpak-com.valvesoftware.Steam-1.scope\n"
+                "Suppressed 50 messages from foo.service\n"
+            )
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        svc = area_lines(r.stdout, "services")
+        self.assertTrue(
+            any(
+                "WARN   journal flood: systemd-journald suppressed 2,050 message(s) in the last 24h "
+                "(app-flatpak-com.valvesoftware.Steam-1.scope (2,000), foo.service (50))" in line
+                for line in svc
+            ),
+            svc,
+        )
+        self.assertTrue(
+            any(
+                "WARN   journal volume: 4 archived journal file(s) rotated in the last 24h under /var/log/journal"
+                in line
+                for line in svc
+            ),
+            svc,
+        )
+
+    def test_journal_flood_handles_missing_journalctl_gracefully(self) -> None:
+        self._make_journal_files([("system.journal", 60)])
+        os.unlink(os.path.join(self.bin, "journalctl"))
+        host = doc_adapters.Host(dict(self.env, PATH=self.bin), repo=REPO)
+        results = list(doc_services.check_journal_flood(host))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].status, doc_domain.WARN)
+        self.assertIn("could not query journald rate-limit suppressions", results[0].message)
 
 
 class AlertsTest(Scratch):

@@ -121,6 +121,7 @@ class FakeDocker:
         self.ids: dict[str, str] = {}
         self.tags: dict[str, list[str] | None] = {}
         self.prune = ok()
+        self.prune_cap = ok()
         self.calls: list[tuple[str, ...]] = []
         self.error: RuntimeError | None = None
         self.container_errors: list[RuntimeError] = []  # raised by the next containers() calls, in order
@@ -168,6 +169,10 @@ class FakeDocker:
     def prune_build_cache(self, *, unused_hours: int) -> CommandResult:
         self.calls.append(("prune", str(unused_hours)))
         return self.prune
+
+    def prune_build_cache_to_size(self, *, max_bytes: int) -> CommandResult:
+        self.calls.append(("prune_cap", str(max_bytes)))
+        return self.prune_cap
 
     def disk_usage(self) -> Mapping[str, str]:
         return {"Images": "1GB"}
@@ -482,6 +487,7 @@ class ApplicationTest(unittest.TestCase):
             self.f.console.lines,
             [
                 "protected registries: none (DOCKER_GC_PROTECT in /etc/cst/docker-gc.conf)",
+                "build cache cap: 64.0 GiB (default)",
                 "image use not recorded yet (recorder not started)",
                 "last run: never",
                 "docker is not running; nothing to do",
@@ -493,11 +499,21 @@ class ApplicationTest(unittest.TestCase):
         plan = GcPlan((), (), (), recorder_ok=True, at=0)
         self.assertEqual(self.f.gc.apply(plan), 1)
         self.assertEqual(self.f.console.lines, ["<4>could not prune the build cache: Error response from daemon: busy"])
-        self.assertEqual(self.f.docker.calls, [("prune", "336")])
-        # A prune that works is no failure and no line.
+        cap = str(gc_domain.DEFAULT_BUILD_CACHE_MAX_SIZE)
+        self.assertEqual(self.f.docker.calls, [("prune", "336"), ("prune_cap", cap)])
+        # A Pass 2 cap failure is also logged and counted.
         self.f.docker.prune = ok()
+        self.f.docker.prune_cap = failed("cap error\n")
         self.f.console.lines.clear()
+        self.assertEqual(self.f.gc.apply(plan), 1)
+        self.assertEqual(self.f.console.lines, ["<4>could not cap the build cache: cap error"])
+        # Both prunes working is no failure and no line; cap=0 skips Pass 2.
+        self.f.docker.prune_cap = ok()
+        self.f.docker.calls.clear()
+        self.f.console.lines.clear()
+        self.f.gc.settings = GcSettings(build_cache_max_size=0)
         self.assertEqual(self.f.gc.apply(plan), 0)
+        self.assertEqual(self.f.docker.calls, [("prune", "336")])
         self.assertEqual(self.f.console.lines, [])
 
     def test_a_newer_state_stops_the_run_even_on_a_fresh_boot(self) -> None:
@@ -534,7 +550,10 @@ class ApplicationTest(unittest.TestCase):
         self.f.docker.ids["alpine:old"] = "sha256:a"
         self.assertEqual(self.f.gc.execute(GcCommand.RUN), 0)
         self.assertEqual(self.f.state.summary, RunSummary(NOW, 0, 0, 1, 7, 0, {"Images": "1GB"}, {"Images": "1GB"}))
-        self.assertEqual(self.f.docker.calls[-2:], [("rm image", "alpine:old"), ("prune", "336")])
+        self.assertEqual(
+            self.f.docker.calls[-3:],
+            [("rm image", "alpine:old"), ("prune", "336"), ("prune_cap", str(gc_domain.DEFAULT_BUILD_CACHE_MAX_SIZE))],
+        )
 
     def test_an_unreadable_inspect_stops_the_run_before_anything_is_removed(self) -> None:
         self.f.docker.container_errors = [gc_domain.InspectError("container inspect failed for 1 object(s)")]
@@ -859,7 +878,42 @@ class SettingsDomainTest(unittest.TestCase):
 
     def test_the_file_it_writes_reads_back(self) -> None:
         for regs in ((), (REGISTRY,), ("a.example", "ghcr.io/team")):
-            self.assertEqual(gc_domain.parse_settings_file("/f", gc_domain.render_settings_file(regs)), regs)
+            rendered = gc_domain.render_settings_file(regs)
+            self.assertTrue(rendered.endswith(f"\nDOCKER_GC_PROTECT={','.join(regs)}\n"))
+            self.assertEqual(
+                gc_domain.parse_gc_settings("/f", rendered), (regs, gc_domain.DEFAULT_BUILD_CACHE_MAX_SIZE)
+            )
+
+    def test_build_cache_max_size_parsing_upgrade_and_errors(self) -> None:
+        # Existing files that only set DOCKER_GC_PROTECT upgrade smoothly to the 64G default.
+        self.assertEqual(gc_domain.parse_gc_settings("/f", f"DOCKER_GC_PROTECT={REGISTRY}\n"), ((REGISTRY,), None))
+        prot, cap, src = gc_domain.resolve_gc_settings(
+            PATHS, env=None, file_text=f"DOCKER_GC_PROTECT={REGISTRY}\n", installed=None
+        )
+        self.assertEqual((prot.registries, cap, src), ((REGISTRY,), gc_domain.DEFAULT_BUILD_CACHE_MAX_SIZE, "default"))
+        # Explicit IEC sizes, 0, off, and env override.
+        _, cap, src = gc_domain.resolve_gc_settings(
+            PATHS,
+            env=None,
+            file_text="DOCKER_GC_BUILD_CACHE_MAX_SIZE=32G\nDOCKER_GC_PROTECT=\n",
+            installed=None,
+        )
+        self.assertEqual((cap, src), (32 * (1 << 30), "DOCKER_GC_BUILD_CACHE_MAX_SIZE in /etc/cst/docker-gc.conf"))
+        _, cap, src = gc_domain.resolve_gc_settings(
+            PATHS,
+            env={"DOCKER_GC_BUILD_CACHE_MAX_SIZE": "off"},
+            file_text="DOCKER_GC_BUILD_CACHE_MAX_SIZE=32G\n",
+            installed=None,
+        )
+        self.assertEqual((cap, src), (0, "DOCKER_GC_BUILD_CACHE_MAX_SIZE in the environment"))
+        # Invalid values in file or env fail closed with UnknownProtection.
+        for bad in ("64", "lots", "", "\N{NO-BREAK SPACE}64G"):
+            with self.assertRaises(gc_domain.UnknownProtection):
+                gc_domain.parse_gc_settings("/f", f"DOCKER_GC_BUILD_CACHE_MAX_SIZE={bad}\n")
+            with self.assertRaises(gc_domain.UnknownProtection):
+                gc_domain.resolve_gc_settings(
+                    PATHS, env={"DOCKER_GC_BUILD_CACHE_MAX_SIZE": bad}, file_text="", installed=None
+                )
 
     def test_the_built_in_registry_of_an_installed_docker_gc(self) -> None:
         with open(LEGACY_DOMAIN) as f:
@@ -1021,7 +1075,10 @@ class SettingsUseCaseTest(unittest.TestCase):
                     f"<3>{conf} line 1: DOCKER_GC_PROTECT='{REGISTRY}{sep}': {name} (U+{ord(sep):04X}) at the end of "
                     "the value: CST does not trim it (delete it)"
                 )
-                second = f"<3>{conf} line 2: DOCKER_GC_PROTCT: unknown setting (known: DOCKER_GC_PROTECT)"
+                second = (
+                    f"<3>{conf} line 2: DOCKER_GC_PROTCT: unknown setting "
+                    "(known: DOCKER_GC_PROTECT, DOCKER_GC_BUILD_CACHE_MAX_SIZE)"
+                )
                 self.assertEqual(f.console.lines, [first, second, f"<3>nothing is removed until {conf} is fixed"])
                 self.assertEqual(f.docker.calls, [], "it reached docker")
 
@@ -1088,11 +1145,16 @@ class WiringTest(unittest.TestCase):
             GcPaths("/var/lib/docker-gc", "/run/docker-gc", "/etc/cst/docker-gc.conf", "/usr/local/sbin/docker-gc"),
         )
         self.assertEqual(gc_wiring.paths_from({"DOCKER_GC_STATE": "/s", "DOCKER_GC_RUNTIME": "/r"}).lock, "/r/run.lock")
-        env = {"DOCKER_GC_CONF": "/c", "DOCKER_GC_INSTALLED": "/i", "DOCKER_GC_PROTECT": "a.example"}
+        env = {
+            "DOCKER_GC_CONF": "/c",
+            "DOCKER_GC_INSTALLED": "/i",
+            "DOCKER_GC_PROTECT": "a.example",
+            "DOCKER_GC_BUILD_CACHE_MAX_SIZE": "16G",
+        }
         p = gc_wiring.paths_from(env)
         self.assertEqual((p.settings_file, p.installed), ("/c", "/i"))
         gc = gc_wiring.build_docker_gc(env)
-        self.assertEqual((gc.protect_env, gc.paths), ("a.example", p))
+        self.assertEqual((gc.protect_env, gc.build_cache_max_size_env, gc.paths), ("a.example", "16G", p))
 
     def test_the_installed_program_is_the_manifests(self) -> None:
         self.assertEqual(GcPaths().installed, manifest_by_src()["btrfs/docker-gc"].dest)
@@ -1505,6 +1567,17 @@ class DockerCommandTest(unittest.TestCase):
         self.docker = gc_adapters.DockerCli(SubprocessCommandRunner())
 
     def test_no_answer_and_missing(self) -> None:
+        done_prune = subprocess.CompletedProcess(["docker"], 0, "", "")
+        with mock.patch.object(subprocess, "run", return_value=done_prune) as m:
+            self.docker.prune_build_cache_to_size(max_bytes=12345)
+        m.assert_called_once_with(
+            ["docker", "builder", "prune", "-f", "--all", "--max-used-space", "12345"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=600,
+            check=False,
+        )
         hang = subprocess.TimeoutExpired(["docker"], 30)
         with mock.patch.object(subprocess, "run", side_effect=hang), self.assertRaises(RuntimeError) as stop:
             self.docker.run("image", "ls", "-q", timeout=30)

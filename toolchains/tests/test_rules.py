@@ -186,6 +186,24 @@ class OrphanTest(RulesBase):
         self.assertFalse(self.present(key_of(wt)))
         self.assertTrue(self.present(key_of(nested)))
 
+    def test_scratchpad_standalone_repo_is_claimed(self) -> None:
+        main = self.repo("proj")
+        scratch_repo = os.path.join(self.home, "Scratchpad", "mutants-clone")
+        os.makedirs(scratch_repo)
+        with open(os.path.join(scratch_repo, "Cargo.toml"), "w", encoding="utf-8") as fh:
+            fh.write('[package]\nname = "scratch-x"\nversion = "0.1.0"\n')
+        self.git("init", "-q", scratch_repo)
+        self.git("add", "-A", cwd=scratch_repo)
+        self.git("commit", "-q", "-m", "init", cwd=scratch_repo)
+        self.folder(key_of(main), 10)
+        self.folder(key_of(scratch_repo), 10)
+        self.folder("ee/0123456789abcd", 10)
+        rc, out = self.run_main("prune", "apply")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(self.present(key_of(main)))
+        self.assertTrue(self.present(key_of(scratch_repo)))
+        self.assertFalse(self.present("ee/0123456789abcd"))
+
     def test_members_are_covered_and_caches_skipped(self) -> None:
         main = self.repo("ws", crates=("", "crates/a", "crates/b", "fuzz", "vendor-home/registry/src/x"))
         with open(os.path.join(main, "members"), "w") as f:
@@ -615,7 +633,7 @@ class ManagerPathTest(UvBase):
         self.assertIn("rust:build: build-dir", out)
         self.assertIn("which could not be read", out)
         with mock.patch.dict(os.environ, {"PATH": self.tmp}):
-            self.write_conf_raw("RUST_BUILD_ENABLED=no\n")
+            self.write_conf_raw("RUST_BUILD_ENABLED=no\nGO_BUILD_ENABLED=no\n")
             rc, out = self.run_main("auto", "on")
         self.assertEqual(rc, 1, out)
         self.assertIn("uv not found on PATH", out)
@@ -669,7 +687,7 @@ class RecheckTest(RulesBase):
 
     def test_still_idle_after_the_scan_is_deleted(self) -> None:
         self.folder("aa/0123456789abcd", 100)
-        self.touch_after_scan("aa/0123456789abcd/debug/deps/libnew.rlib", 60)  # still > MAX_IDLE
+        self.touch_after_scan("aa/0123456789abcd/debug/deps/libnew.rlib", 80)  # still > MAX_IDLE
         rc, out = self.run_main("prune", "apply")
         self.assertEqual(rc, 0, out)
         self.assertFalse(self.present("aa/0123456789abcd"), out)

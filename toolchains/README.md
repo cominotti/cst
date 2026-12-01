@@ -16,17 +16,19 @@ The entry point of the whole repository is [../README.md](../README.md).
 
 > **In short: what this does to your system**
 >
-> - **Two settings in your home** (`cst toolchains config apply`, also run by
+> - **Three settings in your home** (`cst toolchains config apply`, also run by
 >   `cst btrfs snapshots setup`): cargo's `build-dir` in
->   `~/.cargo/config.toml` and uv's `link-mode = "clone"` in
->   `~/.config/uv/uv.toml`. A setting you already have is never changed.
+>   `~/.cargo/config.toml`, uv's `link-mode = "clone"` in
+>   `~/.config/uv/uv.toml`, and Go's `GOTMPDIR=/tmp` in
+>   `~/.config/go/env`. A setting you already have is never changed.
 > - **An hourly user timer**, `cst-toolchains-prune.timer` (`cst toolchains
 >   auto on`, also run by `snapshots setup` unless you turned it off). It
->   deletes cargo build folders nobody used for 48 hours, folders whose git
+>   deletes cargo build folders nobody used for 72 hours, folders whose git
 >   worktree is gone, and the least recently used ones while they take more
 >   than 150 GiB; in folders unused for 6 hours it deletes only their
 >   incremental part. Never a folder used in the last 2 hours or in use
->   right now. Once a day it also runs `uv cache prune`.
+>   right now. It also prunes Go's build cache (`go:build`, 72h idle / 64 GiB
+>   cap / 2h min-keep) and once a day runs `uv cache prune`.
 > - **Two opt-in settings**: lean debug info for Rust dev builds, only when
 >   you ask for it (`RUST_LEAN_DEBUGINFO=yes`), never by `snapshots setup`;
 >   and sccache for rustc (`RUST_SCCACHE=yes`), so that many git worktrees
@@ -102,8 +104,8 @@ after it asked for `sudo`), the module runs again as the user who called
 |---|---|---|
 | `rust:build` | `~/.cache/cargo-build/XX/YYYYYYYYYYYYYY`: cargo's intermediate build files, one folder per workspace path | implemented ([section 7](#7-rustbuild-old-cargo-build-folders)) |
 | `python:uv` | `~/.cache/uv`: uv's package cache | implemented ([section 8](#8-pythonuv-uv-cache-prune)) |
+| `go:build` | `~/.cache/go-build` (or `$GOCACHE` when absolute): Go's build cache | implemented (`GO_BUILD_*` in `toolchains.conf`: prunes entries past `MAX_IDLE` and least recently used entries over `MAX_TOTAL`, keeping `MIN_KEEP`) |
 | `rust:registry` | `~/.cargo/registry`, `~/.cargo/git` (in `~/Bulk`) | planned, low priority: cargo already deletes downloads it has not used for months by itself; a target would only add tighter `cargo clean gc` limits |
-| `go:build` | `~/.cache/go-build` | planned, low priority: Go already trims entries unused for 5 days by itself |
 | `go:mod` | `~/go/pkg/mod` (in `~/Bulk`) | planned |
 | `node:npm` | `~/.npm/_cacache` (in `~/Bulk`) | planned |
 | `jvm:maven` | `~/.m2/repository` (in `~/Bulk`) | planned: only old `-SNAPSHOT` builds and superseded versions (see below) |
@@ -157,13 +159,18 @@ RUST_BUILD_MAX_TOTAL=200G
 |---|---|---|
 | `RUST_BUILD_ENABLED` | `yes` | `no`: the timer and a bare `prune` leave `rust:build` out. |
 | `RUST_BUILD_TMPFS` | `auto` | `auto` (default): `config apply` points Cargo's `build-dir` at `~/.cache/cargo-build-tmpfs` when mounted via `cst toolchains tmpfs apply`, and transparently falls back to `~/.cache/cargo-build` on NVMe when unmounted/reverted. `yes`: require the dedicated tmpfs mount. `no`: always keep `~/.cache/cargo-build`. |
-| `RUST_BUILD_MAX_IDLE` | `48h` | A folder not used for longer than this is deleted. |
+| `RUST_BUILD_MAX_IDLE` | `72h` | A folder not used for longer than this is deleted. |
 | `RUST_BUILD_MAX_TOTAL` | `150G` | If all folders together are still bigger than this, the **least recently used** are deleted first, until the total is below it. `0` or `off`: no size limit. |
 | `RUST_BUILD_MIN_KEEP` | `2h` | A folder used in the last 2 hours is **never** deleted, not even to get under `MAX_TOTAL`, not even as an orphan. This is checked again right before each deletion ([section 7](#what-is-never-deleted)). It cannot be set below `15m`. |
 | `RUST_BUILD_ORPHANS` | `yes` | Delete a folder that no workspace on disk claims any more ([section 7](#orphans-folders-no-workspace-claims)). `no`: never. |
 | `RUST_BUILD_INCREMENTAL_IDLE` | `6h` | In a folder not used for longer than this, delete only cargo's incremental folders ([section 7](#incremental-folders)). `0` or `off`: never. Not shorter than `MIN_KEEP`. |
 | `PYTHON_UV_ENABLED` | `yes` | `no`: the timer and a bare `prune` leave `python:uv` out. |
 | `PYTHON_UV_INTERVAL` | `1d` | The timer runs `uv cache prune` at most once per this. Named on the command line (`prune apply python:uv`) it always runs. `0`: every hourly run. |
+| `GO_BUILD_ENABLED` | `yes` | `no`: the timer and a bare `prune` leave `go:build` out. |
+| `GO_BUILD_MAX_IDLE` | `72h` | A cache entry whose mtime is older than this is deleted. |
+| `GO_BUILD_MAX_TOTAL` | `64G` | While remaining entries exceed this size, the least recently active entries (outside `MIN_KEEP`) are deleted first. `0` or `off`: no size limit. |
+| `GO_BUILD_MIN_KEEP` | `2h` | An entry active in the last 2 hours is **never** deleted, even over `MAX_TOTAL`. Cannot be set below `15m`. |
+| `GO_GOTMPDIR` | `/tmp` | `config apply` ensures `GOTMPDIR=/tmp` in `~/.config/go/env` so short-lived Go temps stay in `tmpfs` RAM (never overwriting an existing custom value; `0`/`off` removes CST's `/tmp` line). |
 | `RUST_LEAN_DEBUGINFO` | `no` | `yes`: `config apply` writes lean debug info (`debug = "line-tables-only"`, `split-debuginfo = "unpacked"`) for dev builds ([section 6](#lean-debug-info-opt-in)). Not a prune setting. |
 | `RUST_INCREMENTAL` | `auto` | `off`: `config apply` writes `[build] incremental = false` in `~/.cargo/config.toml` to eliminate incremental disk churn (`auto` keeps Cargo's default and removes CST's line again; use `CARGO_INCREMENTAL=0` for agent/CI shells under `auto`). Not a prune setting. |
 | `RUST_SCCACHE` | `no` | `yes`: `config apply` sets up sccache for rustc and tries to install `sccache` into `~/.cargo/bin` when missing (fail-open; [section 6](#sccache-opt-in)). `no` does not remove the wrapper; `config apply --no-sccache` does. Not a prune setting. |
@@ -194,6 +201,7 @@ each, **as your user**:
 |---|---|---|
 | `~/.cargo/config.toml` | `[build]` `build-dir = "<home>/.cache/cargo-build/{workspace-path-hash}"` | Rust intermediate build files go to `~/.cache` (left out of snapshots). The final programs stay in each project's `target/`. |
 | `~/.config/uv/uv.toml` | `link-mode = "clone"` | uv installs Python packages from its cache in `~/.cache/uv`. It now uses reflink clones instead of hardlinks, which work across subvolumes. |
+| `~/.config/go/env` | `GOTMPDIR=/tmp` | Keeps short-lived Go compile/test temp binaries in `/tmp` (`tmpfs` RAM) even if `TMPDIR` is overridden; `GO_GOTMPDIR=off` + `config apply` removes CST's line again. |
 
 The rules (the same as when `snapshots setup` wrote them itself):
 
@@ -719,10 +727,11 @@ Times in the future (a wrong clock) are ignored.
 A build folder is named after the path of a workspace's `Cargo.toml`. When the
 worktree is removed (`git worktree remove`, or an agent's checkout is
 cleaned up), nothing will ever build in its folder again, but it would stay
-for `MAX_IDLE` (48 hours). So each run also finds out which folders are still
+for `MAX_IDLE` (72 hours). So each run also finds out which folders are still
 **claimed**:
 
-1. It looks for git repositories under `~/Workspace`, up to 6 folder levels
+1. It looks for git repositories under `~/Workspace` and (when present)
+   `~/Scratchpad`, up to 6 folder levels
    deep. It does not enter `node_modules`, `target`, hidden folders (their
    name starts with a dot) or folders with a `CACHEDIR.TAG` file (caches,
    such as a cargo home inside a project).
@@ -1027,11 +1036,11 @@ the timer's own run is not reported as a failure.
 the timer alone: it belongs to the cargo `build-dir` setting, which also
 stays.
 
-The two settings of [section 6](#6-the-toolchain-settings-config) are not
+The `build-dir` and `link-mode` settings of [section 6](#6-the-toolchain-settings-config) are not
 removed by any command: delete the lines under the `# Added by
 btrfs-setup.sh (CST)` comment by hand. Without the `build-dir` line, cargo
 builds into each project's `target/` again (inside the `/home` and
-`~/Workspace` snapshots), and `rust:build` does nothing. The same goes for
+`~/Workspace` snapshots), and `rust:build` does nothing. For Go's `GOTMPDIR=/tmp` in `~/.config/go/env`, set `GO_GOTMPDIR=off` in `~/.config/cst/toolchains.conf` and run `cst toolchains config apply` (or delete the line by hand). The same goes for
 the opt-in lean debug info: delete the lines under `# Added by
 toolchains-setup.sh (CST) for RUST_LEAN_DEBUGINFO=yes` and set
 `RUST_LEAN_DEBUGINFO=no` (the next dev builds compile everything once).
@@ -1047,10 +1056,10 @@ hand if you want them gone. If you created `~/.config/cst/toolchains.conf` with
 | File | What it is |
 |---|---|
 | `cst-toolchains` | The program (`status`, `prune`, `auto`, `config`): only the bootstrap and a `main()` that runs `cli/`; its docstring is the `help`. `auto on` installs it at `~/.local/lib/cst/cst-toolchains` for the user timer, as a zipapp with the packages it imports (Python standard library only). |
-| `domain/` | The rules, no I/O, one module per area: `common.py` (names and paths, the settings syntax, the command line `parse_args`), `build.py` (rust:build: the build folders, the pruning decision `decide`), `uv.py` (python:uv), `prune.py` (the registry of targets `SPECS`, the checked settings `Settings`, the saved summary of a run, the planned targets, the run's time budget), `auto.py` (the unit files, rendered through `cst_core`), `config.py` (the cargo, uv and sccache texts, and what `config` would change in cargo's config: `lean_state`, `sccache_state`), `config_init.py` (starter `toolchains.conf` rendering and active override detection), `tmpfs.py` (dedicated RAM tmpfs sizing, systemd `.mount` / `tmpfiles.d` rendering, and live mount checks). |
-| `ports.py` | The boundaries the use cases reach the machine through: `BuildTreePort` (the build folders and what uses them; a deletion is one call that takes cargo's locks and checks the users and the rule again), `UvPort`, `RunStatePort` (the run summaries), `RunOutputPort` (the lines a run says), `UserUnitsPort` (the user manager: what it says of a timer, the checked calls before files are removed), `HomeFilesPort` (the files CST keeps in the home: auto on's copies and units, the file auto off leaves, what the earlier `cst btrfs cargo-gc` left, the tools' settings files `config` reads and changes, the sccache wrapper), `InstalledToolsPort` (the reports of `status` on the rust toolchains and sccache), `TmpfsHostPort` (system `.mount` / `tmpfiles.d` management). |
-| `application/` | The use cases, typed against `ports.py`: prune (`prune.py`: the targets one after the other under the run's time budget, the `Target` protocol, `BaseTarget`) and its targets `rust_build.py` (`RustBuild`) and `python_uv.py` (`PythonUv`); `auto.py` (`AutoTimer`: `auto on` and `auto off`, the timer's status line); `config.py` (`ToolConfig`: `config plan` and `config apply`); `config_init.py` (`ToolConfigInit`: `config init`); `status.py` (`ToolchainsStatus`: `status`); `tmpfs.py` (`TmpfsManager`: `tmpfs status|plan|apply|revert`). |
-| `adapters/` | The host, one module per tool or concern: `program.py` (`RunOutput`, the lines, journal-aware; where the running program's files are; commands at idle priority), `home_files.py` (the files written in the home folder, `HomeFiles`; the settings files read, the run summaries `RunSummaries`, the run lock `ToolchainsLock`), `build_tree.py` (the build folders on disk, cargo's locks in them, `CargoBuildTree`), `processes.py` (the processes that use them), `cargo.py` (cargo and git: which folder a cargo builds in, which folders the workspaces claim), `uv.py` (`UvTool`), `rustup.py` (also the rust toolchains report and `InstalledTools`), `sccache.py`, `tmpfs.py` (`TmpfsHost`, shared active-mount detection), `units.py` (`systemctl --user` through cst_core's `SystemctlAdapter`: `user_systemctl`; `UserUnits`, the `UserUnitsPort`, over a `SystemdPort` of the user manager, which a test replaces with a fake). |
+`domain/` | The rules, no I/O, one module per area: `common.py` (names and paths, the settings syntax, the command line `parse_args`), `build.py` (rust:build: the build folders, the pruning decision `decide`), `go_build.py` (go:build: policy and LRU/age pruning plan), `go_env.py` (`~/.config/go/env` `GOTMPDIR` inspection/rewrite), `uv.py` (python:uv), `prune.py` (the registry of targets `SPECS`, the checked settings `Settings`, the saved summary of a run, the planned targets, the run's time budget), `auto.py` (the unit files, rendered through `cst_core`), `config.py` (the cargo, uv and sccache texts, and what `config` would change in cargo's config: `lean_state`, `sccache_state`), `config_init.py` (starter `toolchains.conf` rendering and active override detection), `tmpfs.py` (dedicated RAM tmpfs sizing, systemd `.mount` / `tmpfiles.d` rendering, and live mount checks). |
+`ports.py` | The boundaries the use cases reach the machine through: `BuildTreePort` (the build folders and what uses them; a deletion is one call that takes cargo's locks and checks the users and the rule again), `UvPort`, `GoCachePort` (Go's build cache root, shard scan, and entry unlink), `RunStatePort` (the run summaries), `RunOutputPort` (the lines a run says), `UserUnitsPort` (the user manager: what it says of a timer, the checked calls before files are removed), `HomeFilesPort` (the files CST keeps in the home: auto on's copies and units, the file auto off leaves, what the earlier `cst btrfs cargo-gc` left, the tools' settings files `config` reads and changes, the sccache wrapper), `InstalledToolsPort` (the reports of `status` on the rust toolchains and sccache), `TmpfsHostPort` (system `.mount` / `tmpfiles.d` management). |
+`application/` | The use cases, typed against `ports.py`: prune (`prune.py`: the targets one after the other under the run's time budget, the `Target` protocol, `BaseTarget`) and its targets `rust_build.py` (`RustBuild`), `python_uv.py` (`PythonUv`), and `go_build.py` (`GoBuild`); `auto.py` (`AutoTimer`: `auto on` and `auto off`, the timer's status line); `config.py` (`ToolConfig`: `config plan` and `config apply`); `go_env.py` (`go_env_lines`, `go_env_apply`); `config_init.py` (`ToolConfigInit`: `config init`); `status.py` (`ToolchainsStatus`: `status`); `tmpfs.py` (`TmpfsManager`: `tmpfs status|plan|apply|revert`). |
+`adapters/` | The host, one module per tool or concern: `program.py` (`RunOutput`, the lines, journal-aware; where the running program's files are; commands at idle priority), `home_files.py` (the files written in the home folder, `HomeFiles`; the settings files read, the run summaries `RunSummaries`, the run lock `ToolchainsLock`), `build_tree.py` (the build folders on disk, cargo's locks in them, `CargoBuildTree`), `go_cache.py` (`GoCacheAdapter`: `GOCACHE` scan/removal), `processes.py` (the processes that use them), `cargo.py` (cargo and git: which folder a cargo builds in, which folders the workspaces claim), `uv.py` (`UvTool`), `rustup.py` (also the rust toolchains report and `InstalledTools`), `sccache.py`, `tmpfs.py` (`TmpfsHost`, shared active-mount detection), `units.py` (`systemctl --user` through cst_core's `SystemctlAdapter`: `user_systemctl`; `UserUnits`, the `UserUnitsPort`, over a `SystemdPort` of the user manager, which a test replaces with a fake). |
 | `wiring.py` | The composition root, the only module besides `adapters/` that imports an adapter (the package is in `HEXAGONAL_PACKAGES`): the environment it reads (`CST_PROG`, `JOURNAL_STREAM`, `CST_TOOLCHAINS_NOW`, `CST_TOOLCHAINS_HERE`, a test's systemctl stub `CST_TOOLCHAINS_SYSTEMCTL`), the real user and the output mode, the re-run on the host from a toolbox, the session of a command (`Session`: home, now, adapters; `Parts`: what a test gives instead), the settings, the targets and the use cases built over them (`auto_timer`, `tool_config`, `tool_config_init`, `run_config`, `toolchains_status`). |
 | `cli/` | The commands, one module per command group, with no I/O of their own: `__init__.py` (`main()`: the command line, the session, the run lock), `prune.py`, `status.py` (through `ToolchainsStatus`), `auto.py` (`auto on/off`, through `AutoTimer`), `config.py` (`config plan|apply|init`, through `wiring.run_config`). |
 | `toolchains.conf` | The default settings. |

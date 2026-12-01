@@ -11335,6 +11335,11 @@ EOF
             {installer} install btrfs/units/journald.conf.d/10-cst-write-budget.conf >/dev/null
             [[ -f {journald_dest} ]]
             grep -qxF "SyncIntervalSec=15m" {journald_dest}
+            grep -qxF "RateLimitIntervalSec=60s" {journald_dest}
+            grep -qxF "RateLimitBurst=100" {journald_dest}
+            journal_cfg="$(systemd-analyze cat-config systemd/journald.conf)"
+            grep -qxF "RateLimitIntervalSec=60s" <<<"$journal_cfg"
+            grep -qxF "RateLimitBurst=100" <<<"$journal_cfg"
             grep -qF -- "--interval-s 15" /opt/cst-rw/btrfs/units/below.service.d/10-cst.conf
             grep -qxF "vm.dirty_expire_centisecs = 6000" /opt/cst-rw/btrfs/sysctl/90-btrfs-writeback.conf
             {installer} remove btrfs/units/journald.conf.d/10-cst-write-budget.conf >/dev/null
@@ -17205,6 +17210,7 @@ EOF
         conf = "/home/tester/.config/cst/toolchains.conf"
         cargo_cfg = "/home/tester/.cargo/config.toml"
         uv_cfg = "/home/tester/.config/uv/uv.toml"
+        go_env = "/home/tester/.config/go/env"
         wrapper = "/home/tester/.local/libexec/cst/rustc-wrapper"
         rec = "/home/tester/.local/state/cst/installed.json"
         self.addCleanup(
@@ -17215,6 +17221,7 @@ EOF
             {file_put_back(conf, w, "toolchains.conf")}
             {file_put_back(cargo_cfg, w, "cargo.toml")}
             {file_put_back(uv_cfg, w, "uv.toml")}
+            {file_put_back(go_env, w, "go.env")}
             {file_put_back(wrapper, w, "rustc-wrapper")}
             {file_put_back(rec, w, "installed.json")}
             rm -rf {w}
@@ -17230,6 +17237,7 @@ EOF
             {file_saved(conf, w, "toolchains.conf")}
             {file_saved(cargo_cfg, w, "cargo.toml")}
             {file_saved(uv_cfg, w, "uv.toml")}
+            {file_saved(go_env, w, "go.env")}
             {file_saved(wrapper, w, "rustc-wrapper")}
             {file_saved(rec, w, "installed.json")}
             rm -f {conf} {cargo_cfg} {wrapper}
@@ -17271,7 +17279,7 @@ EOF
             force_out="$(/opt/cst-rw/cst toolchains config init --force)"
             grep -qF "written:   ~/.config/cst/toolchains.conf (1 active override(s): RUST_INCREMENTAL)" <<<"${{force_out}}"
             grep -qxF "RUST_INCREMENTAL=off" {conf}
-            grep -qxF "# RUST_BUILD_MAX_IDLE=48h" {conf}
+            grep -qxF "# RUST_BUILD_MAX_IDLE=72h" {conf}
 
             idem_out="$(/opt/cst-rw/cst toolchains config init --force)"
             grep -qxF "unchanged: ~/.config/cst/toolchains.conf" <<<"${{idem_out}}"

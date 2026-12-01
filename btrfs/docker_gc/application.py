@@ -8,9 +8,11 @@ from typing import Final
 
 from btrfs.docker_gc.domain import (
     BAD_SETTINGS_EXIT,
+    BUILD_CACHE_SIZE_KEY,
     DOCKER_TIMEOUT,
     HEARTBEAT_SECONDS,
     MIN_UPTIME,
+    PROTECT_KEY,
     RECENT_USE,
     INCOMPLETE_RECORD_EXIT,
     NEWER_STATE_EXIT,
@@ -30,6 +32,7 @@ from btrfs.docker_gc.domain import (
     PlanInputs,
     Protection,
     RunSummary,
+    build_cache_cap_line,
     container_refusal,
     event_image,
     heartbeat_fresh,
@@ -40,7 +43,7 @@ from btrfs.docker_gc.domain import (
     recorded_line,
     recorder_down_too_long,
     render_settings_file,
-    resolve_protection,
+    resolve_gc_settings,
     run_log_line,
 )
 from btrfs.docker_gc.ports import (
@@ -154,29 +157,37 @@ class DockerGc:
         paths: GcPaths,
         notifier: NotifierPort | None = None,
         protect_env: str | None = None,
+        build_cache_max_size_env: str | None = None,
         in_container: bool = False,
         named_files: bool = False,
     ) -> None:
         self.settings = settings
         self.docker, self.state, self.host, self.console, self.clock = docker, state, host, console, clock
         self.config, self.paths, self.protect_env = config, paths, protect_env
+        self.build_cache_max_size_env = build_cache_max_size_env
         self.notifier: NotifierPort = NullGcNotifier() if notifier is None else notifier
         # Inside a toolbox or container (container_refusal), and whether the caller named the
         # settings file and the installed program (DOCKER_GC_CONF and DOCKER_GC_INSTALLED).
         self.in_container, self.named_files = in_container, named_files
         self.protection = Protection((), "not read yet")
+        self.build_cache_cap_source = "default"
 
     def read_protection(self) -> None:
-        """The protected registries (resolve_protection) into the settings; raises UnknownProtection.
+        """The protected registries and build cache size cap into the settings; raises UnknownProtection.
         The installed program is read only while the settings file is missing."""
         file_text = self.config.read_settings()
-        self.protection = resolve_protection(
+        env: dict[str, str] = {}
+        if self.protect_env is not None:
+            env[PROTECT_KEY] = self.protect_env
+        if self.build_cache_max_size_env is not None:
+            env[BUILD_CACHE_SIZE_KEY] = self.build_cache_max_size_env
+        self.protection, max_size, self.build_cache_cap_source = resolve_gc_settings(
             self.paths,
-            env=self.protect_env,
+            env=env or None,
             file_text=file_text,
             installed=self.config.installed_sources() if file_text is None else None,
         )
-        self.settings = replace(self.settings, protected=self.protection.prefixes)
+        self.settings = replace(self.settings, protected=self.protection.prefixes, build_cache_max_size=max_size)
 
     def execute(self, command: GcCommand, *, dry: bool = False, write: bool = False) -> int:
         """Run one command; its exit status. A docker error is one journal line and exit 1 (an inspect
@@ -288,8 +299,24 @@ class DockerGc:
             return r.stderr.strip()[:120]
         return ""
 
+    def _prune_build_cache(self) -> int:
+        failed = 0
+        # Pass 1: --all unused cache older than KEEP_BUILD_CACHE_DAYS (last use).
+        r = self.docker.prune_build_cache(unused_hours=self.settings.keep_build_cache_days * 24)
+        if r.returncode != 0:
+            failed += 1
+            self.console.log(4, f"could not prune the build cache: {r.stderr.strip()[:100]}")
+        # Pass 2: cap total build cache regardless of age (Docker combines until= and
+        # --max-used-space with AND, so age-based pruning and size capping are two passes).
+        if self.settings.build_cache_max_size > 0:
+            r2 = self.docker.prune_build_cache_to_size(max_bytes=self.settings.build_cache_max_size)
+            if r2.returncode != 0:
+                failed += 1
+                self.console.log(4, f"could not cap the build cache: {r2.stderr.strip()[:100]}")
+        return failed
+
     def apply(self, p: GcPlan) -> int:
-        """Remove what the plan lists; the number of failures."""
+        """Remove what the plan lists and prune old/excess build cache; the number of failures."""
         failed = 0
         for c in p.containers:
             if self.docker.remove_container(c.id).returncode != 0:
@@ -311,12 +338,7 @@ class DockerGc:
                 continue
             if why:
                 self.console.log(5, f"kept image {(img.tags or (img.id,))[0]}: {why}")
-        # --all: unused cache of any kind; until= is measured from its last use.
-        r = self.docker.prune_build_cache(unused_hours=self.settings.keep_build_cache_days * 24)
-        if r.returncode != 0:
-            failed += 1
-            self.console.log(4, f"could not prune the build cache: {r.stderr.strip()[:100]}")
-        return failed
+        return failed + self._prune_build_cache()
 
     # ---- the commands ----------------------------------------------------
     def docker_up(self) -> bool:
@@ -424,8 +446,9 @@ class DockerGc:
         return 0
 
     def status(self) -> None:
-        """The protected registries, the tracking state, the last run, and what a weekly run would remove now."""
+        """The protected registries, build cache cap, tracking state, last run, and weekly plan."""
         self.console.say(protection_line(self.protection))
+        self.console.say(build_cache_cap_line(self.settings.build_cache_max_size, self.build_cache_cap_source))
         if self.state.state_exists():
             st = self.state.load_state()
             self.console.say(recorded_line(st, self.settings, recorder_ok=self.recorder_alive(st)))

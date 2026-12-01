@@ -131,6 +131,18 @@ def parse_size(text: str) -> int:
         raise ConfigError(str(e)) from None
 
 
+def parse_cache_bounds(vals: Mapping[str, str], prefix: str, floor: int) -> tuple[int, int, int]:
+    """Parse and validate `(max_idle, max_total, min_keep)` shared by `RustPolicy` and `GoPolicy`."""
+    max_idle = parse_duration(vals["MAX_IDLE"])
+    max_total = parse_size(vals["MAX_TOTAL"])
+    min_keep = parse_duration(vals["MIN_KEEP"])
+    if min_keep < floor:
+        raise ConfigError(f"{prefix}_MIN_KEEP={vals['MIN_KEEP']} is below the floor of {span(floor)}")
+    if max_idle < min_keep:
+        raise ConfigError(f"{prefix}_MAX_IDLE={vals['MAX_IDLE']} is shorter than {prefix}_MIN_KEEP={vals['MIN_KEEP']}")
+    return max_idle, max_total, min_keep
+
+
 # The words a yes/no setting takes (any case, blanks around ignored).
 # The words that turn a rule with a duration off (parse_off_or_duration).
 OFF_WORDS: Final = frozenset({"0", "off", "no", "none"})
@@ -209,6 +221,19 @@ def parse_rust_build_tmpfs(text: str) -> RustBuildTmpfs:
     return val
 
 
+def parse_go_gotmpdir(text: str) -> str:
+    """Absolute path for GOTMPDIR in ~/.config/go/env, or '' for 0/off/no/none."""
+    val = strip_ascii_blanks(text)
+    if val.lower() in OFF_WORDS:
+        return ""
+    if not val.startswith("/") or "\n" in val or "\r" in val or "\x00" in val:
+        raise ConfigError(f"'{text}' is not an absolute path or off (e.g. /tmp)")
+    norm = os.path.normpath(val)
+    if norm == "/":
+        raise ConfigError(f"'{text}' cannot be /")
+    return norm
+
+
 # Settings that belong to no prune target: {KEY: parser}.
 OPTIONS: dict[str, Callable[[str], bool | str]] = {
     "RUST_BUILD_TMPFS": parse_rust_build_tmpfs,
@@ -217,6 +242,7 @@ OPTIONS: dict[str, Callable[[str], bool | str]] = {
     "RUST_SCCACHE": parse_bool,
     "RUST_SCCACHE_CACHE_SIZE": parse_sccache_size,
     "RUST_SCCACHE_WORKSPACE": parse_bool,
+    "GO_GOTMPDIR": parse_go_gotmpdir,
 }
 
 
