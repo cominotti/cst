@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from toolchains.domain.build import BuildTreeResult, CargoCache, Folder, Workspaces
     from toolchains.domain.config import SccacheInstallMethod, SettingsRewrite, WrapperValues
     from toolchains.domain.config_init import UserConfKind
+    from toolchains.domain.go_build import GoCacheEntry
     from toolchains.domain.prune import RunRecord, SavedRun
     from toolchains.domain.tmpfs import TmpfsSnapshot, TmpfsTargetUser
     from toolchains.domain.uv import UvCacheKind
@@ -134,6 +135,26 @@ class UvPort(Protocol):
 
     def size(self, path: str) -> int:
         """The size of a tree as du shows it."""
+        ...
+
+
+class GoCachePort(Protocol):
+    """Go's build cache (GOCACHE) on disk: resolved root, entry scan, and file removal."""
+
+    def root(self) -> str | None:
+        """Resolved GOCACHE directory, or None when GOCACHE=off or the directory does not exist yet."""
+        ...
+
+    def scan(self, root: str, now: float) -> list[GoCacheEntry]:
+        """Regular cached files under `00`..`ff` shards in ROOT, staying on one filesystem."""
+        ...
+
+    def remove_file(self, path: str) -> tuple[bool, str]:
+        """Unlink one cached file; `(True, '')` if removed or already absent, else `(False, error)`."""
+        ...
+
+    def mtime(self, path: str) -> float | None:
+        """Current mtime (not following symlinks) of PATH, or None if missing/unreadable."""
         ...
 
 

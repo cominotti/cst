@@ -59,6 +59,25 @@ def cargo_config_path(home: str) -> str:
     return os.path.join(base, "config.toml")
 
 
+def check_cache_dir(root: str, *, require_realpath: bool = False) -> str | None:
+    """Validate that cache directory ROOT exists, is owned by caller, and is not a symlink; None if missing."""
+    try:
+        st = os.lstat(root)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Refused(f"cannot read {root}: {e.strerror or e}") from None
+    if stat.S_ISLNK(st.st_mode):
+        raise Refused(f"{root} is a symlink: refused")
+    if not stat.S_ISDIR(st.st_mode):
+        raise Refused(f"{root} is not a folder: refused")
+    if st.st_uid != os.getuid():
+        raise Refused(f"{root} belongs to uid {st.st_uid}, not to you: refused")
+    if require_realpath and os.path.realpath(root) != root:
+        raise Refused(f"{root} goes through a symlink ({os.path.realpath(root)}): refused")
+    return root
+
+
 def resolve_root(home: str, prog: str) -> str | None:
     """The root folder, from build-dir in the user's cargo config. Raises
     Refused when the setting is not one CST writes, or the folder is odd
@@ -80,19 +99,7 @@ def resolve_root(home: str, prog: str) -> str | None:
             f"build-dir in {tilde(cfg, home)} is {value!r}, not the one CST writes ({wants[0]!r}): nothing is done"
         )
     root = value[: -len("/" + HASH_VAR)]
-    try:
-        st = os.lstat(root)
-    except FileNotFoundError:
-        return None
-    if stat.S_ISLNK(st.st_mode):
-        raise Refused(f"{root} is a symlink: refused")
-    if not stat.S_ISDIR(st.st_mode):
-        raise Refused(f"{root} is not a folder: refused")
-    if st.st_uid != os.getuid():
-        raise Refused(f"{root} belongs to uid {st.st_uid}, not to you: refused")
-    if os.path.realpath(root) != root:
-        raise Refused(f"{root} goes through a symlink ({os.path.realpath(root)}): refused")
-    return root
+    return check_cache_dir(root, require_realpath=True)
 
 
 def measure(folder: Folder, dev: int, now: float) -> Folder:

@@ -36,6 +36,7 @@ from toolchains.domain.build import (
     HAKARI_MIN_MEMBERS,
     Incomplete,
     NOT_A_MEMBER,
+    CARGO_SCRATCHPAD_REL,
     PIN_NAMES,
     REPO_DEPTH,
     SCAN_SKIP,
@@ -250,16 +251,23 @@ def git_worktrees(wt: str, deadline: float, cmd_timeout: float) -> list[str]:
     return out
 
 
+def _collect_repos(base: str, deadline: float, out: list[str]) -> None:
+    if not os.path.isdir(base):
+        return
+    for d, names in walk_dirs(base, REPO_DEPTH, deadline):
+        if ".git" in names:
+            out.append(d)
+
+
 def find_worktrees(home: str, deadline: float, ws: Workspaces, cmd_timeout: float) -> list[str]:
-    """Every git worktree of the repositories under ~/Workspace (and those
-    the repositories list elsewhere)."""
+    """Every git worktree of the repositories under ~/Workspace and optional ~/Scratchpad
+    (and any linked worktrees they list elsewhere)."""
     top = os.path.join(home, WORKSPACE_REL)
     if not os.path.isdir(top):
         raise Incomplete(f"~/{WORKSPACE_REL} not found")
     found: list[str] = []
-    for d, names in walk_dirs(top, REPO_DEPTH, deadline):
-        if ".git" in names:
-            found.append(d)
+    _collect_repos(top, deadline, found)
+    _collect_repos(os.path.join(home, CARGO_SCRATCHPAD_REL), deadline, found)
     ws.repos = len(found)
     roots: set[str] = set()
     groups: dict[str, str] = {}

@@ -98,7 +98,7 @@ class ConfigInitDomainTest(unittest.TestCase):
         rendered = tcd_config_init.render_starter_conf(defaults_text, overrides)
         self.assertIn("# default: RUST_INCREMENTAL=auto\nRUST_INCREMENTAL=off\n", rendered)
         self.assertIn("# default: RUST_SCCACHE=no\nRUST_SCCACHE=yes\n", rendered)
-        self.assertIn("# default: RUST_BUILD_MAX_IDLE=48h\nRUST_BUILD_MAX_IDLE=7d\n", rendered)
+        self.assertIn("# default: RUST_BUILD_MAX_IDLE=72h\nRUST_BUILD_MAX_IDLE=7d\n", rendered)
         self.assertIn("# RUST_SCCACHE_CACHE_SIZE=25G\n", rendered)
         self.assertNotIn("\nRUST_SCCACHE_CACHE_SIZE=25G\n", rendered)
 
@@ -118,9 +118,9 @@ class ConfigInitDomainTest(unittest.TestCase):
         # Quoted values with ASCII blanks equal to default must not emit overrides or drift on 2nd pass.
         rendered = tcd_config_init.render_starter_conf(
             defaults_text,
-            {"RUST_BUILD_MAX_IDLE": " 48h ", "RUST_BUILD_MAX_TOTAL": " 200G "},
+            {"RUST_BUILD_MAX_IDLE": " 72h ", "RUST_BUILD_MAX_TOTAL": " 200G "},
         )
-        self.assertIn("# RUST_BUILD_MAX_IDLE=48h\n", rendered)
+        self.assertIn("# RUST_BUILD_MAX_IDLE=72h\n", rendered)
         self.assertNotIn("\nRUST_BUILD_MAX_IDLE=", rendered)
         self.assertIn("\nRUST_BUILD_MAX_TOTAL=200G\n", rendered)
         reparsed = tcd_common.parse_conf(rendered, tcd_prune.known_keys())

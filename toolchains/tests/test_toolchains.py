@@ -254,13 +254,13 @@ class SelectTest(Scratch):
         return tcd_prune.select_targets(list(names), tc_home_files.load_settings(self.home, TOOL).enabled)
 
     def test_selection(self) -> None:
-        self.assertEqual(self.sel(), [("rust:build", False), ("python:uv", False)])
+        self.assertEqual(self.sel(), [("rust:build", False), ("python:uv", False), ("go:build", False)])
         self.assertEqual(self.sel("rust"), [("rust:build", True)])
         self.assertEqual(self.sel("python"), [("python:uv", True)])
+        self.assertEqual(self.sel("go"), [("go:build", True)])
         self.assertEqual(self.sel("rust:build", "rust"), [("rust:build", True)])
         for name, msg in (
             ("go:mod", "not implemented yet"),
-            ("go", "planned: go:build, go:mod"),
             ("node", "planned: node:npm"),
             ("rust:registry", "not implemented yet"),
             ("foo", "unknown target"),
@@ -272,7 +272,7 @@ class SelectTest(Scratch):
     def test_an_id_of_no_target_fails_loudly(self) -> None:
         # A target added to SPECS but not to these is never taken for python:uv.
         settings = tc_home_files.load_settings(self.home, TOOL)
-        for tid in ("go:build", ""):
+        for tid in ("go:mod", ""):
             with self.subTest(tid=tid):
                 session = self.session()
                 with self.assertRaises(KeyError):
@@ -286,9 +286,10 @@ class SelectTest(Scratch):
             "removed 1 file(s)", tcd_prune.last_run_text("python:uv", {"time": NOW, "removed": 1, "freed": 0})
         )
         self.assertIn("MAX_IDLE", settings.policy_text("rust:build"))
+        self.assertIn("MAX_IDLE", settings.policy_text("go:build"))
 
     def test_disabled_target(self) -> None:
-        self.write(".config/cst/toolchains.conf", "RUST_BUILD_ENABLED=no\nPYTHON_UV_ENABLED=no\n")
+        self.write(".config/cst/toolchains.conf", "RUST_BUILD_ENABLED=no\nPYTHON_UV_ENABLED=no\nGO_BUILD_ENABLED=no\n")
         self.assertEqual(self.sel(), [])
         self.assertEqual(self.sel("rust:build"), [("rust:build", True)])
         rc, out = self.run_main("prune", "apply")
@@ -313,13 +314,18 @@ class DefaultsTest(Scratch):
             {
                 "RUST_BUILD_TMPFS": "auto",
                 "RUST_BUILD_ENABLED": "yes",
-                "RUST_BUILD_MAX_IDLE": "48h",
+                "RUST_BUILD_MAX_IDLE": "72h",
                 "RUST_BUILD_MAX_TOTAL": "150G",
                 "RUST_BUILD_MIN_KEEP": "2h",
                 "RUST_BUILD_ORPHANS": "yes",
                 "RUST_BUILD_INCREMENTAL_IDLE": "6h",
                 "PYTHON_UV_ENABLED": "yes",
                 "PYTHON_UV_INTERVAL": "1d",
+                "GO_BUILD_ENABLED": "yes",
+                "GO_BUILD_MAX_IDLE": "72h",
+                "GO_BUILD_MAX_TOTAL": "64G",
+                "GO_BUILD_MIN_KEEP": "2h",
+                "GO_GOTMPDIR": "/tmp",
                 "RUST_LEAN_DEBUGINFO": "no",
                 "RUST_INCREMENTAL": "auto",
                 "RUST_SCCACHE": "no",
@@ -357,10 +363,12 @@ class ConfigTest(Scratch):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.read(".cargo/config.toml"), OLD_CARGO % self.home)
         self.assertEqual(self.read(".config/uv/uv.toml"), OLD_UV)
-        self.assertEqual(out.count("written:"), 2)
+        self.assertEqual(self.read(".config/go/env"), "GOTMPDIR=/tmp\n")
+        self.assertEqual(out.count("written:"), 3)
         rc, out = self.run_main("config", "apply")
         self.assertIn(f"kept:      {self.home}/.cargo/config.toml (build-dir already set)", out)
         self.assertIn(f"kept:      {self.home}/.config/uv/uv.toml (link-mode already set)", out)
+        self.assertIn(f"kept:      {self.home}/.config/go/env (GOTMPDIR=/tmp already set)", out)
         self.assertEqual(self.read(".cargo/config.toml"), OLD_CARGO % self.home)
         # The line written is the one prune accepts.
         self.assertIsNone(tc_build_tree.resolve_root(self.home, "cst toolchains"))
@@ -374,11 +382,11 @@ class ConfigTest(Scratch):
 
         rc, plan = self.run_main("config", "plan")
         self.assertEqual(rc, 0, plan)
-        self.assertEqual(column(plan)[:2], ["write    ", "write    "])
+        self.assertEqual(column(plan)[:3], ["write    ", "write    ", "write    "])
         self.run_main("config", "apply")
         rc, again = self.run_main("config", "plan")
         self.assertEqual(rc, 0, again)
-        self.assertEqual(column(again), ["ok       ", "ok       ", "off      ", "off      ", "off      "])
+        self.assertEqual(column(again), ["ok       ", "ok       ", "ok       ", "off      ", "off      ", "off      "])
         # Every word the column can hold (the others need a home this test does not build).
         self.assertEqual(
             {m.name: m.value for m in tcd_config.ConfigMark},
@@ -532,6 +540,7 @@ class SnapshotsSetupTest(Scratch):
         # Nothing to write (no hint either): the pipeline still succeeds.
         self.csts_cargo_config()
         self.write(".config/uv/uv.toml", OLD_UV)
+        self.write(".config/go/env", "GOTMPDIR=/tmp\n")
         r = subprocess.run(
             ["bash", "-c", script, "_", BTRFS, self.home, "cst btrfs"],
             check=False,
@@ -610,7 +619,7 @@ class AutoTest(Scratch):
             env=self.env,
         )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("MAX_IDLE 48h", r.stdout)
+        self.assertIn("MAX_IDLE 72h", r.stdout)
         # auto off: everything gone; the folder too when it is empty, but not
         # what the bluetooth module keeps there.
         self.write(".local/lib/cst/bt-ldac-watch", "x")
@@ -628,12 +637,13 @@ class AutoTest(Scratch):
 
     def test_refuses_without_a_target_to_run(self) -> None:
         # No cargo config: rust:build refuses; no uv on PATH: python:uv refuses.
+        self.write(".config/cst/toolchains.conf", "GO_BUILD_ENABLED=no\n")
         with mock.patch.dict(os.environ, {"PATH": self.tmp}):
             rc, out = self.run_main("auto", "on")
         self.assertEqual(rc, 1)
         self.assertIn("build-dir is not set", out)
         self.assertIn("uv not found on PATH", out)
-        self.write(".config/cst/toolchains.conf", "RUST_BUILD_ENABLED=no\nPYTHON_UV_ENABLED=no\n")
+        self.write(".config/cst/toolchains.conf", "RUST_BUILD_ENABLED=no\nPYTHON_UV_ENABLED=no\nGO_BUILD_ENABLED=no\n")
         rc, out = self.run_main("auto", "on")
         self.assertEqual(rc, 1)
         self.assertIn("no target is enabled", out)
@@ -1398,7 +1408,7 @@ class AutoTest(Scratch):
 
     def test_auto_off_removes_the_state_file_of_every_target(self) -> None:
         states = [tc_home_files.state_path(self.home, tid) for tid in tcd_prune.SPECS]
-        self.assertEqual(len(states), 2)
+        self.assertEqual(len(states), 3)
         for path in states:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
@@ -1461,13 +1471,16 @@ class StatusTest(Scratch):
             "auto: timer cst-toolchains-prune.timer: not installed",
             "== rust:build:",
             "where:    ~/.cache/cargo-build",
-            "policy:   enabled; MAX_IDLE 48h",
+            "policy:   enabled; MAX_IDLE 72h",
+            "== go:build:",
+            "policy:   enabled; MAX_IDLE 72h, MAX_TOTAL 64.0 GiB, MIN_KEEP 2h",
             "last prune: none recorded",
             "in 1 folder(s)",
             "go:mod",
             "~/go/pkg/mod -> ~/Bulk/toolchains/go/pkg/mod",
             "== toolchain settings",
             "~/.config/uv/uv.toml",
+            "~/.config/go/env",
         ):
             self.assertIn(text, out)
         rc, out = self.run_main("status", "--brief")

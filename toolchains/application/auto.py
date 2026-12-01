@@ -311,7 +311,7 @@ class AutoTimer:
         if self.files.old_conf_present():
             self.out.say(
                 f"note: ~/{OLD_CONF_REL} is no longer read: put its settings into ~/{CONF_REL} "
-                "with the RUST_BUILD_ prefix (e.g. RUST_BUILD_MAX_IDLE=48h), then remove it",
+                "with the RUST_BUILD_ prefix (e.g. RUST_BUILD_MAX_IDLE=72h), then remove it",
                 4,
                 err=True,
             )

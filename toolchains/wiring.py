@@ -22,6 +22,7 @@ from cst_core.adapters.runtime import program_argv
 from cst_core.domain.errors import Refused, Usage
 from cst_core.ports import WriteFailed
 from toolchains.adapters.build_tree import CargoBuildTree
+from toolchains.adapters.go_cache import GoCacheAdapter
 from toolchains.adapters.home_files import HomeFiles, RunSummaries, ToolchainsLock, load_settings
 from toolchains.adapters.processes import cargo_procs
 from toolchains.adapters.program import (
@@ -40,13 +41,14 @@ from toolchains.adapters.uv import UvTool
 from toolchains.application.auto import AutoTimer
 from toolchains.application.config import ToolConfig
 from toolchains.application.config_init import ToolConfigInit
+from toolchains.application.go_build import GoBuild
 from toolchains.application.status import ToolchainsStatus
 from toolchains.application.prune import TargetPorts
 from toolchains.application.python_uv import PythonUv
 from toolchains.application.rust_build import RustBuild
 from toolchains.application.tmpfs import TmpfsManager
 from toolchains.domain.common import NAME, USAGE, ConfigError, ToolchainsAction
-from toolchains.domain.prune import PYTHON_UV, RUST_BUILD, Limits
+from toolchains.domain.prune import GO_BUILD, PYTHON_UV, RUST_BUILD, Limits
 from toolchains.domain.tmpfs import TmpfsAction
 
 if TYPE_CHECKING:
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
     from toolchains.domain.prune import Settings
     from toolchains.ports import (
         BuildTreePort,
+        GoCachePort,
         HomeFilesPort,
         RunOutputPort,
         SccacheInstallerPort,
@@ -95,6 +98,7 @@ class Parts:
     procs: Callable[[], list[CargoProc]] | None = None
     tree: BuildTreePort | None = None
     uv: UvPort | None = None
+    go: GoCachePort | None = None
     sccache_installer: SccacheInstallerPort | None = None
     tmpfs: TmpfsHostPort | None = None
     journal: bool | None = None
@@ -147,7 +151,9 @@ def session(home_arg: str | None, entry_file: str, parts: Parts | None = None) -
     limits = Limits() if p.limits is None else p.limits
     procs = cargo_procs if p.procs is None else p.procs
     tree = p.tree if p.tree is not None else CargoBuildTree(home, prog, limits, clock, procs=procs)
-    machine = TargetPorts(tree, UvTool(home) if p.uv is None else p.uv, RunSummaries(home, out), out, clock)
+    uv = UvTool(home) if p.uv is None else p.uv
+    go = GoCacheAdapter(home) if p.go is None else p.go
+    machine = TargetPorts(tree, uv, go, RunSummaries(home, out), out, clock)
     units = UserUnits(out, lambda: user_systemctl(systemctl_program())) if p.units is None else p.units(out)
     lock = ToolchainsLock(home, out)
     sccache_installer = p.sccache_installer if p.sccache_installer is not None else SccacheInstaller(home)
@@ -182,6 +188,8 @@ def target(s: Session, checked: Settings | None, tid: str) -> Target:
         return rb
     if tid == PYTHON_UV.id:
         return PythonUv(s.home, s.now, checked.uv if checked else None, s.machine, s.limits)
+    if tid == GO_BUILD.id:
+        return GoBuild(s.home, s.now, checked.go if checked else None, s.machine, s.limits)
     raise KeyError(tid)
 
 

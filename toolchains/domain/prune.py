@@ -18,6 +18,7 @@ from cst_core.domain.errors import Usage
 from cst_core.domain.values import Json
 from toolchains.domain.build import CMD_TIMEOUT, TOOL_FILES_MAX, RustPolicy
 from toolchains.domain.common import CONF_REL, ConfigError, OPTIONS, gib, parse_bool, parse_conf, tilde, when
+from toolchains.domain.go_build import GoPolicy
 from toolchains.domain.uv import UV_TIMEOUT, UvPolicy
 
 
@@ -52,10 +53,16 @@ PYTHON_UV = TargetSpec(
     max_seconds=UV_TIMEOUT,
     uses_path=True,
 )
+GO_BUILD = TargetSpec(
+    "go:build",
+    "GO_BUILD",
+    "Go's build cache (GOCACHE), entries pruned by idle age and size cap",
+    ("MAX_IDLE", "MAX_TOTAL", "MIN_KEEP"),
+)
 # The registry, in the order prune, status and the settings take them. Adding a
 # target: its TargetSpec here, its policy in Settings, its use case, its keys in
 # toolchains/toolchains.conf and a line in toolchains/README.md.
-SPECS: dict[str, TargetSpec] = {s.id: s for s in (RUST_BUILD, PYTHON_UV)}
+SPECS: dict[str, TargetSpec] = {s.id: s for s in (RUST_BUILD, PYTHON_UV, GO_BUILD)}
 
 
 def known_keys() -> set[str]:
@@ -78,6 +85,7 @@ class Settings:
     options: Mapping[str, bool | str]
     rust: RustPolicy
     uv: UvPolicy
+    go: GoPolicy
 
     def source_of(self, spec: TargetSpec) -> str:
         return key_source(self.source, self.user_keys, *(f"{spec.prefix}_{k}" for k in ("ENABLED", *spec.settings)))
@@ -88,6 +96,8 @@ class Settings:
             return self.rust.text()
         if tid == PYTHON_UV.id:
             return self.uv.text()
+        if tid == GO_BUILD.id:
+            return self.go.text()
         raise KeyError(tid)
 
 
@@ -149,7 +159,8 @@ def checked_settings(home: str, defaults: Mapping[str, str], user_text: str) -> 
 
     rust = checked(RUST_BUILD, RustPolicy.parse)
     uv = checked(PYTHON_UV, UvPolicy.parse)
-    return Settings(source, user_keys, enabled, options, rust, uv)
+    go = checked(GO_BUILD, GoPolicy.parse)
+    return Settings(source, user_keys, enabled, options, rust, uv, go)
 
 
 class RustRun(TypedDict):
@@ -174,11 +185,22 @@ class UvRun(TypedDict):
     freed: int
 
 
-type RunRecord = RustRun | UvRun
+class GoRun(TypedDict):
+    """What go:build's apply saves of its run (~/.local/state/cst/toolchains-go-build.json)."""
+
+    time: float
+    deleted: int
+    freed: int
+    total: int
+    entries: int
+    failed: int
+
+
+type RunRecord = RustRun | UvRun | GoRun
 
 
 class SavedRun(TypedDict):
-    """A run summary as it is read back: any JSON object (RustRun or UvRun as this
+    """A run summary as it is read back: any JSON object (RustRun, UvRun, or GoRun as this
     version writes them; an older one may lack keys). The values are as the file holds
     them: status checks each one it shows (json_number)."""
 
@@ -187,6 +209,7 @@ class SavedRun(TypedDict):
     freed: NotRequired[Json]
     total: NotRequired[Json]
     folders: NotRequired[Json]
+    entries: NotRequired[Json]
     busy: NotRequired[Json]
     failed: NotRequired[Json]
     trimmed: NotRequired[Json]
@@ -229,6 +252,8 @@ def last_run_text(tid: str, s: SavedRun) -> str:
         return rust_last_run(s)
     if tid == PYTHON_UV.id:
         return uv_last_run(s)
+    if tid == GO_BUILD.id:
+        return go_last_run(s)
     raise KeyError(tid)
 
 
@@ -250,13 +275,22 @@ def uv_last_run(s: SavedRun) -> str:
     )
 
 
+def go_last_run(s: SavedRun) -> str:
+    """One line of status from go:build's saved summary."""
+    failed = s.get("failed")
+    extra = f", {failed} failed" if failed is not None and failed else ""
+    return (
+        f"{when(json_number(s['time']))}, deleted {s['deleted']} entry(ies) ({gib(json_number(s['freed']))})"
+        f"{extra}; left {gib(json_number(s['total']))} in {s['entries']} entry(ies)"
+    )
+
+
 # Planned, not implemented yet: (where, how).
 PLANNED = {
     "rust:registry": (
         "~/.cargo/registry, ~/.cargo/git",
         "cargo already deletes downloads unused for months by itself; maybe cargo clean gc limits",
     ),
-    "go:build": ("~/.cache/go-build", "Go already trims entries unused for 5 days by itself"),
     "go:mod": ("~/go/pkg/mod", "by age"),
     "node:npm": ("~/.npm/_cacache", "npm cache verify / by age"),
     "jvm:maven": ("~/.m2/repository", "old -SNAPSHOT builds and superseded versions only, never by age"),

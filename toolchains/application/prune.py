@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from cst_core.ports import ClockPort
     from toolchains.domain.prune import Limits, Settings, TargetSpec
-    from toolchains.ports import BuildTreePort, RunOutputPort, RunStatePort, UvPort
+    from toolchains.ports import BuildTreePort, GoCachePort, RunOutputPort, RunStatePort, UvPort
 
 
 @dataclasses.dataclass(frozen=True)
@@ -31,6 +31,7 @@ class TargetPorts:
 
     tree: BuildTreePort
     uv: UvPort
+    go: GoCachePort
     state: RunStatePort
     out: RunOutputPort
     clock: ClockPort

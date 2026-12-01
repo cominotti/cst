@@ -315,7 +315,7 @@ class SettingsTest(Base):
         self.assertEqual(
             s.rust,
             tcd_build.RustPolicy(
-                max_idle=48 * H, max_total=150 << 30, min_keep=2 * H, orphans=True, incremental_idle=6 * H
+                max_idle=72 * H, max_total=150 << 30, min_keep=2 * H, orphans=True, incremental_idle=6 * H
             ),
         )
         self.write_conf("MAX_TOTAL=off\nMAX_IDLE=3d\n")
@@ -342,7 +342,7 @@ class SettingsTest(Base):
                 tc_home_files.load_settings(self.home, TOOL)
         # A key without the prefix (the old cargo-gc.conf) and a key of a
         # target that is not implemented are unknown keys.
-        for text in ("MAX_IDLE=48h\n", "GO_BUILD_MAX_IDLE=48h\n"):
+        for text in ("MAX_IDLE=72h\n", "RUBY_BUILD_MAX_IDLE=48h\n"):
             self.write_conf_raw(text)
             with self.assertRaisesRegex(tcd_common.ConfigError, "unknown setting", msg=text):
                 tc_home_files.load_settings(self.home, TOOL)
@@ -741,7 +741,7 @@ class TimerTest(Base):
 
     def test_enable_refuses_other_template(self) -> None:
         self.write_cargo_config('[build]\nbuild-dir = "/tmp/elsewhere"\n')
-        self.write_conf_raw("PYTHON_UV_ENABLED=no\n")  # rust:build alone: nothing left to run
+        self.write_conf_raw("PYTHON_UV_ENABLED=no\nGO_BUILD_ENABLED=no\n")  # rust:build alone: nothing left to run
         rc, _out = self.run_main("auto", "on")
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(self.unit(tcd_common.TIMER)))
