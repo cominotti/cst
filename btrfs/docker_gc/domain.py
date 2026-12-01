@@ -16,7 +16,15 @@ from typing import Final
 from cst_core.domain.contracts import StateFormat, StateFormatKey, state_format, version_of
 from cst_core.domain.errors import ExitStatus
 from cst_core.domain.text import blank_edge_problem, describe_problem_lines, parse_shell_assignments, strip_ascii_blanks
-from cst_core.domain.values import DAY, MINUTE, format_bytes_decimal
+from cst_core.domain.values import (
+    DAY,
+    GIB,
+    MINUTE,
+    ByteSize,
+    DomainValidationError,
+    format_bytes_decimal,
+    format_bytes_human,
+)
 
 # The recorder's state and the last run's summary (the files of GcPaths).
 STATE_FORMAT: StateFormat = state_format(StateFormatKey.DOCKER_GC_STATE)
@@ -133,6 +141,11 @@ wing wozniak wright wu yalow yonath zhukovsky
 )
 
 
+DEFAULT_BUILD_CACHE_MAX_SIZE: Final = 64 * GIB
+PROTECT_KEY: Final = "DOCKER_GC_PROTECT"
+BUILD_CACHE_SIZE_KEY: Final = "DOCKER_GC_BUILD_CACHE_MAX_SIZE"
+
+
 @dataclass(frozen=True, slots=True)
 class GcSettings:
     """What a run keeps, from docker-gc's environment (the defaults are the unit's)."""
@@ -140,6 +153,7 @@ class GcSettings:
     keep_container_days: int = 7
     keep_image_days: int = 14
     keep_build_cache_days: int = 14
+    build_cache_max_size: int = DEFAULT_BUILD_CACHE_MAX_SIZE
     # Registry prefixes ("host/") whose images only cleanup-now removes: DOCKER_GC_PROTECT in the
     # settings file (resolve_protection); none by default.
     protected: tuple[str, ...] = ()
@@ -213,7 +227,7 @@ def container_refusal(
 # it cannot read, or no file and an installed docker-gc it does not know): it removes nothing.
 # 78: EX_CONFIG of sysexits.h, shared with btrfs-bulk's boot step.
 BAD_SETTINGS_EXIT: Final = ExitStatus.BAD_SETTINGS
-SETTINGS_KEYS = ("DOCKER_GC_PROTECT",)
+SETTINGS_KEYS = (PROTECT_KEY, BUILD_CACHE_SIZE_KEY)
 # A registry as an image reference starts with it: a host (a name or an address, a port), and
 # optionally the first parts of a repository path ("ghcr.io/team").
 # The path parts follow the reference grammar of the distribution spec: lower-case letters and digits,
@@ -282,30 +296,59 @@ def item_blank_problems(value: str) -> list[str]:
     ]
 
 
-def parse_settings_file(path: str, text: str) -> tuple[str, ...]:
-    """The protected registries of the settings file at path (its text). Strict: a line that is not
-    an assignment, an unknown key or a value that is not a list of registries raises UnknownProtection
-    with every such line; nothing is guessed. No DOCKER_GC_PROTECT line: none protected."""
+def parse_build_cache_max_size(value: str) -> int:
+    """Parse DOCKER_GC_BUILD_CACHE_MAX_SIZE ('64G', '0', 'off', ...) into bytes; raises DomainValidationError."""
+    return ByteSize.parse_iec(value).bytes_count
+
+
+def parse_gc_settings(path: str, text: str) -> tuple[tuple[str, ...], int | None]:
+    """Read protected registries and optional build cache size cap from the settings file at path."""
     parsed = parse_shell_assignments(text, bash_sourced=False)
     problems = describe_problem_lines(path, parsed.problems)
+    cap: int | None = None
     for a in parsed.entries:
-        if a.key not in SETTINGS_KEYS:
+        if a.key == PROTECT_KEY:
+            if blanks := item_blank_problems(a.value):
+                problems.extend(f"{path} line {a.line}: {a.key}: {why}" for why in blanks)
+            elif bad := _not_registries(a.value):
+                problems.append(f"{path} line {a.line}: {a.key}: not a registry: {', '.join(bad)}")
+        elif a.key == BUILD_CACHE_SIZE_KEY:
+            try:
+                cap = parse_build_cache_max_size(a.value)
+            except DomainValidationError as e:
+                problems.append(f"{path} line {a.line}: {a.key}: {e}")
+        else:
             problems.append(f"{path} line {a.line}: {a.key}: unknown setting (known: {', '.join(SETTINGS_KEYS)})")
-        elif blanks := item_blank_problems(a.value):
-            problems.extend(f"{path} line {a.line}: {a.key}: {why}" for why in blanks)
-        elif bad := _not_registries(a.value):
-            problems.append(f"{path} line {a.line}: {a.key}: not a registry: {', '.join(bad)}")
     if problems:
         raise UnknownProtection(*problems, f"nothing is removed until {path} is fixed")
-    return registries_of(parsed.values.get("DOCKER_GC_PROTECT", ""))
+    return registries_of(parsed.values.get(PROTECT_KEY, "")), cap
 
 
-def render_settings_file(registries: Sequence[str]) -> str:
+def parse_settings_file(path: str, text: str) -> tuple[str, ...]:
+    """The protected registries of the settings file at path (its text)."""
+    return parse_gc_settings(path, text)[0]
+
+
+def _format_cap_setting(n: int) -> str:
+    if n == 0:
+        return "0"
+    if n % GIB == 0:
+        return f"{n // GIB}G"
+    mib = GIB // 1024
+    return f"{n // mib}M" if n % mib == 0 else f"{max(1, n // 1024)}K"
+
+
+def render_settings_file(registries: Sequence[str], build_cache_max_size: int = DEFAULT_BUILD_CACHE_MAX_SIZE) -> str:
     """The settings file as docker-gc writes it when it is missing (`docker-gc settings --write`)."""
+    cap = _format_cap_setting(build_cache_max_size)
     return (
         "# docker-gc settings (CST): KEY=VALUE lines, '#' starts a comment. Read by docker-gc\n"
         "# (/usr/local/sbin/docker-gc and `cst btrfs docker-gc`); a line it cannot read stops its runs\n"
         '# and cleanups (they remove nothing) until it is fixed. btrfs/README.md in CST: "docker-gc".\n'
+        "#\n"
+        "# DOCKER_GC_BUILD_CACHE_MAX_SIZE: maximum disk space for unused Docker build cache kept\n"
+        "# across weekly runs/cleanups (default 64G; 0 or off disables the size cap).\n"
+        f"{BUILD_CACHE_SIZE_KEY}={cap}\n"
         "#\n"
         "# DOCKER_GC_PROTECT: registries, comma-separated (registry.example.com,ghcr.io/team), whose\n"
         "# images a weekly run never removes; cleanup-now removes them only after a second question.\n"
@@ -371,24 +414,46 @@ def _env_get_default(node: ast.AST) -> str | None:
     return None
 
 
-def resolve_protection(
-    paths: GcPaths, *, env: str | None, file_text: str | None, installed: Sequence[str] | None
-) -> Protection:
-    """Which registries are protected. DOCKER_GC_PROTECT in the environment (tests, a drop-in of the
-    unit) wins; else the settings file (file_text; None: missing); while it is missing, what the
-    installed docker-gc protects (installed: its sources; None: no program installed): an older one
-    had a registry built in, and the file keeps it once `docker-gc settings --write` writes it.
-    Raises UnknownProtection for a file it cannot read, and for a missing file with an installed
-    program that has no list of its own (this docker-gc, which reads the file, or one it does not
-    know): never "none" by mistake."""
+_FIX_ENV_MSG: Final = "nothing is removed until it is fixed"
+
+
+def _resolve_protect_env(base: Protection, protect_env: str | None) -> Protection:
+    if protect_env is None:
+        return base
+    if blanks := item_blank_problems(protect_env):
+        raise UnknownProtection(*(f"DOCKER_GC_PROTECT in the environment: {why}" for why in blanks), _FIX_ENV_MSG)
+    if bad := _not_registries(protect_env):
+        raise UnknownProtection(f"DOCKER_GC_PROTECT in the environment: not a registry: {', '.join(bad)}", _FIX_ENV_MSG)
+    return Protection(registries_of(protect_env), "DOCKER_GC_PROTECT in the environment", to_write=base.to_write)
+
+
+def _resolve_cap_env(path: str, file_cap: int | None, cap_env: str | None) -> tuple[int, str]:
+    if cap_env is not None:
+        try:
+            return parse_build_cache_max_size(cap_env), f"{BUILD_CACHE_SIZE_KEY} in the environment"
+        except DomainValidationError as e:
+            raise UnknownProtection(f"{BUILD_CACHE_SIZE_KEY} in the environment: {e}", _FIX_ENV_MSG) from e
+    if file_cap is not None:
+        return file_cap, f"{BUILD_CACHE_SIZE_KEY} in {path}"
+    return DEFAULT_BUILD_CACHE_MAX_SIZE, "default"
+
+
+def resolve_gc_settings(
+    paths: GcPaths,
+    *,
+    env: Mapping[str, str] | None,
+    file_text: str | None,
+    installed: Sequence[str] | None,
+) -> tuple[Protection, int, str]:
+    """Resolve protected registries and build cache cap from env, settings file, or installed fallback."""
     path, prog = paths.settings_file, paths.installed
+    file_cap: int | None = None
     if file_text is not None:
-        base = Protection(parse_settings_file(path, file_text), f"DOCKER_GC_PROTECT in {path}")
+        regs, file_cap = parse_gc_settings(path, file_text)
+        base = Protection(regs, f"DOCKER_GC_PROTECT in {path}")
     elif installed is None:
         base = Protection((), f"no {path}, and no docker-gc installed", to_write=())
     elif (built_in := builtin_protected(installed)) is None or len(built_in) == 0:
-        # Fail closed. Only an older docker-gc has a list of its own, never an empty one; this one
-        # (an empty default) reads it from the file, so the file being gone is no "none".
         what = "reads them from that file" if built_in == () else "does not show which registries it protects"
         raise UnknownProtection(
             f"{path} is missing, and the installed {prog} {what}: write {path} with "
@@ -401,25 +466,28 @@ def resolve_protection(
             f"built into the installed {prog}, while {path} is missing ('cst btrfs docker-gc enable' writes them there)",
             to_write=built_in,
         )
-    if env is None:
-        return base
-    if blanks := item_blank_problems(env):
-        raise UnknownProtection(
-            *(f"DOCKER_GC_PROTECT in the environment: {why}" for why in blanks), "nothing is removed until it is fixed"
-        )
-    # Checked as the file's value is: an item that is no registry (a ";" list, a blank inside) matches no
-    # image, so the registry it means would lose its protection.
-    if bad := _not_registries(env):
-        raise UnknownProtection(
-            f"DOCKER_GC_PROTECT in the environment: not a registry: {', '.join(bad)}",
-            "nothing is removed until it is fixed",
-        )
-    return Protection(registries_of(env), "DOCKER_GC_PROTECT in the environment", to_write=base.to_write)
+    prot = _resolve_protect_env(base, None if env is None else env.get(PROTECT_KEY))
+    cap, cap_source = _resolve_cap_env(path, file_cap, None if env is None else env.get(BUILD_CACHE_SIZE_KEY))
+    return prot, cap, cap_source
+
+
+def resolve_protection(
+    paths: GcPaths, *, env: str | None, file_text: str | None, installed: Sequence[str] | None
+) -> Protection:
+    """Which registries are protected (env wins over settings file over legacy built-in fallback)."""
+    env_map = None if env is None else {PROTECT_KEY: env}
+    return resolve_gc_settings(paths, env=env_map, file_text=file_text, installed=installed)[0]
 
 
 def protection_line(p: Protection) -> str:
     """The first line of status and `docker-gc settings`."""
     return f"protected registries: {', '.join(p.registries) or 'none'} ({p.source})"
+
+
+def build_cache_cap_line(max_size: int, source: str) -> str:
+    """The build cache size cap line of `docker-gc status`."""
+    cap = format_bytes_human(max_size) if max_size else "off (uncapped)"
+    return f"build cache cap: {cap} ({source})"
 
 
 @dataclass(frozen=True, slots=True)

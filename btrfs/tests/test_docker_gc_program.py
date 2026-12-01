@@ -370,6 +370,7 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(
             out,
             f"protected registries: {PROTECTED} (DOCKER_GC_PROTECT in {self.p.conf})\n"
+            "build cache cap: 64.0 GiB (default)\n"
             f"image use recorded since {since.strftime('%F %T')} (1 image(s) seen); timed image removal "
             f"possible from {removal}; recorder ok\n"
             "last run: never\n"
@@ -428,6 +429,7 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(
             out,
             f"protected registries: {PROTECTED} (DOCKER_GC_PROTECT in {self.p.conf})\n"
+            "build cache cap: 64.0 GiB (default)\n"
             "image use not recorded yet (recorder not started)\nlast run: never\ndocker is not running; nothing to do\n",
         )
         self.assertFalse(os.path.exists(self.p.state), "status writes no state")

@@ -277,6 +277,9 @@ class DockerCli:
     def prune_build_cache(self, *, unused_hours: int) -> CommandResult:
         return self.run("builder", "prune", "-f", "--all", "--filter", f"until={unused_hours}h", check=False)
 
+    def prune_build_cache_to_size(self, *, max_bytes: int) -> CommandResult:
+        return self.run("builder", "prune", "-f", "--all", "--max-used-space", str(max_bytes), check=False)
+
     def disk_usage(self) -> dict[str, str]:
         r = self.run("system", "df", "--format", "{{json .}}", check=False)
         out: dict[str, str] = {}
