@@ -83,6 +83,11 @@ COVERAGE_FLOORS: Final[dict[str, float]] = {
 }
 
 
+def _cov_int(summary: object, key: str) -> int:
+    val = summary.get(key, 0) if isinstance(summary, Mapping) else 0
+    return int(val) if isinstance(val, int | float | str) else 0
+
+
 def layer_counts(report: Mapping[str, object]) -> dict[str, tuple[int, int]]:
     """{"<package> <layer>": (covered, total)} of the production files of a coverage JSON report.
 
@@ -95,15 +100,15 @@ def layer_counts(report: Mapping[str, object]) -> dict[str, tuple[int, int]]:
         raise ValueError("not a coverage JSON report: no 'files' table")
     out: dict[str, tuple[int, int]] = {}
     for rel, data in files.items():
-        if is_test_file(rel) or rel.startswith(".github/"):
+        if not isinstance(rel, str) or is_test_file(rel) or rel.startswith(".github/"):
             continue
         role = module_role(rel)
         summary = data.get("summary", {}) if isinstance(data, dict) else {}
         if role is None or not isinstance(summary, dict):
             continue
         key = f"{package_of(rel)} {role}"
-        covered = int(summary.get("covered_lines", 0)) + int(summary.get("covered_branches", 0))
-        total = int(summary.get("num_statements", 0)) + int(summary.get("num_branches", 0))
+        covered = _cov_int(summary, "covered_lines") + _cov_int(summary, "covered_branches")
+        total = _cov_int(summary, "num_statements") + _cov_int(summary, "num_branches")
         old = out.get(key, (0, 0))
         out[key] = (old[0] + covered, old[1] + total)
     return out

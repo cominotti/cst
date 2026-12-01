@@ -133,6 +133,20 @@ class RulesBase(Base):
     def git(self, *args: str, cwd: str | None = None) -> None:
         subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
 
+    def build_folder(self, key: str, age_h: float) -> str:
+        path = self.folder(key, age_h)
+        for rel in (
+            "debug/incremental/foo-1/s-abc/dep-graph.bin",
+            "x86_64-unknown-linux-gnu/debug/incremental/bar-2/s-def/query-cache.bin",
+            "x86_64-unknown-linux-gnu/debug/deps/libbar.rlib",
+        ):
+            p = os.path.join(path, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(os.urandom(32 * 1024))
+        self.age(path, age_h)
+        return path
+
     def repo(self, rel: str, crates: Sequence[str] = ("",)) -> str:
         """A git repository under ~/Workspace with one commit and a
         Cargo.toml in each of CRATES (relative folders)."""
@@ -308,20 +322,6 @@ class OrphanTest(RulesBase):
 
 
 class IncrementalTest(RulesBase):
-    def build_folder(self, key: str, age_h: float) -> str:
-        path = self.folder(key, age_h)
-        for rel in (
-            "debug/incremental/foo-1/s-abc/dep-graph.bin",
-            "x86_64-unknown-linux-gnu/debug/incremental/bar-2/s-def/query-cache.bin",
-            "x86_64-unknown-linux-gnu/debug/deps/libbar.rlib",
-        ):
-            p = os.path.join(path, rel)
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "wb") as f:
-                f.write(os.urandom(32 * 1024))
-        self.age(path, age_h)
-        return path
-
     def test_measure_finds_incremental(self) -> None:
         self.build_folder("aa/0123456789abcd", 10)
         f = tc_build_tree.scan(self.root, NOW)[0][0]
@@ -650,8 +650,6 @@ class RecheckTest(RulesBase):
     """The plan uses the activity measured when the run started; a build can
     write to a folder (and end) before apply gets to it. Each folder is
     measured again while its locks are held, right before it is renamed."""
-
-    build_folder = IncrementalTest.build_folder
 
     def touch_after_scan(self, rel: str, age_h: float) -> None:
         """Write REL (in the root) AGE_H hours before NOW, after apply has
@@ -2636,8 +2634,6 @@ class ConfigLinesEdgeTest(RulesBase):
 
 
 class TrimStepTest(RulesBase):
-    build_folder = IncrementalTest.build_folder
-
     def test_a_failed_trim_fails_the_run(self) -> None:
         self.build_folder("aa/0123456789abcd", 10)
         tree = self.tree()

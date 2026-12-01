@@ -722,11 +722,18 @@ class RecordTest(unittest.TestCase):
         st["events"] = {"lines": list(self.EVENTS), "rc": 0}
         self.p.set_docker(st)
 
+    @staticmethod
+    def _images_of(st: Mapping[str, object]) -> dict[str, float]:
+        raw = st["images"]
+        assert isinstance(raw, dict)
+        out = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, float)}
+        assert len(out) == len(raw)
+        return out
+
     def check_state(self, start: float, end: float) -> None:
         st = self.p.last_used()
         self.assertEqual(list(st), ["since", "images", "heartbeat", "v"])
-        images = st["images"]
-        assert isinstance(images, dict)
+        images = self._images_of(st)
         # Every container counts as a use at the start (stopped ones: when they stopped), then the events.
         self.assertEqual(sorted(images), sorted([sha("a"), sha("b"), sha("c"), sha("d"), sha("f"), sha("9")]))
         self.assertEqual(images[sha("a")], OLD + 0.123456)  # the stamps carry .123456789
@@ -782,8 +789,7 @@ class RecordTest(unittest.TestCase):
         self.assertEqual((rc, out), (1, "<6>docker-gc: recording image use from docker events\n"))
         st = self.p.last_used()
         self.assertEqual(st["since"], OLD)
-        images = st["images"]
-        assert isinstance(images, dict)
+        images = self._images_of(st)
         self.assertEqual(images[sha("8")], OLD)  # what was recorded is kept
         beat = st["heartbeat"]
         assert isinstance(beat, float)

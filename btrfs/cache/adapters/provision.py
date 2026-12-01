@@ -132,6 +132,10 @@ def _lsblk_size(raw_size: object) -> int:
     return 0
 
 
+def _lsblk_str(val: object) -> str | None:
+    return val if isinstance(val, str) else None
+
+
 def _parse_lsblk_entry(stdout: str, device_path: str) -> tuple[_LsblkRow | None, str | None]:
     try:
         data = parse_json(stdout)
@@ -151,14 +155,14 @@ def _parse_lsblk_entry(stdout: str, device_path: str) -> tuple[_LsblkRow | None,
     size_val: int | str | None = size_raw if isinstance(size_raw, int | str) else None
     return (
         _LsblkRow(
-            name=raw.get("name") if isinstance(raw.get("name"), str) else None,
-            type=raw.get("type") if isinstance(raw.get("type"), str) else None,
-            partuuid=raw.get("partuuid") if isinstance(raw.get("partuuid"), str) else None,
+            name=_lsblk_str(raw.get("name")),
+            type=_lsblk_str(raw.get("type")),
+            partuuid=_lsblk_str(raw.get("partuuid")),
             size=size_val,
-            model=raw.get("model") if isinstance(raw.get("model"), str) else None,
-            fstype=raw.get("fstype") if isinstance(raw.get("fstype"), str) else None,
-            pttype=raw.get("pttype") if isinstance(raw.get("pttype"), str) else None,
-            uuid=raw.get("uuid") if isinstance(raw.get("uuid"), str) else None,
+            model=_lsblk_str(raw.get("model")),
+            fstype=_lsblk_str(raw.get("fstype")),
+            pttype=_lsblk_str(raw.get("pttype")),
+            uuid=_lsblk_str(raw.get("uuid")),
             mountpoints=mps,
         ),
         None,

@@ -396,7 +396,7 @@ def _class_default(node: ast.AST) -> tuple[str, ...] | None:
             and isinstance(value := _literal(item.value), tuple)
             and all(isinstance(v, str) for v in value)
         ):
-            return registries_of(",".join(value))
+            return registries_of(",".join(v for v in value if isinstance(v, str)))
     return None
 
 

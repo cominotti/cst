@@ -64,7 +64,7 @@ def _parse_status(text: str) -> OstreeStatus:
     if not isinstance(listed, list | str | dict):
         raise TypeError(f"'{type(listed).__name__}' object is not iterable")
     deps = [d for d in listed if json_dict(d)]
-    booted = next((d for d in deps if d.get("booted")), None)
+    booted = next((d for d in deps if (b := d.get("booted")) is not None and b), None)
     osname = booted.get("osname") if booted is not None else None
     first = next((d for d in deps if osname is None or d.get("osname") == osname), None)
     pending = first if first is not None and first is not booted else None

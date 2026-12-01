@@ -1634,7 +1634,9 @@ class LongestFirstTest(unittest.TestCase):
             data: object = json.load(f)
         if not isinstance(data, dict) or not isinstance(seconds := data.get("seconds"), dict):
             self.fail(f"not a durations file: {data!r}")
-        self.assertEqual(sorted(data), ["seconds", "version"])
+        keys = [k for k in data if isinstance(k, str)]
+        self.assertEqual(len(keys), len(data))
+        self.assertEqual(sorted(keys), ["seconds", "version"])
         self.assertEqual(data.get("version"), 1)
         self.assertTrue(all(isinstance(v, float) and v >= 0 for v in seconds.values()), seconds)
         return {str(k): v for k, v in seconds.items()}

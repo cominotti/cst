@@ -96,7 +96,7 @@ def _string(d: Mapping[str, object], key: str) -> str:
 
 
 def _file(d: object) -> RecordedFile:
-    if not isinstance(d, dict):
+    if not json_object(d):
         raise RecordFormatError("a file entry is not an object")
     src = d.get("src")
     if src is not None and not isinstance(src, str):

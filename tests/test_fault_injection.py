@@ -19,6 +19,7 @@ from tests.fault_injection import (
     FaultMode,
     FaultPlan,
     FaultyOs,
+    FaultyOsCall,
     FaultyRunner,
     Killed,
     cut_points,
@@ -234,11 +235,11 @@ class FaultyOsTest(unittest.TestCase):
     def test_a_named_call_is_a_point_with_its_effect(self) -> None:
         d = os.path.join(self.tmp, "d")
         mkdir = self.fos.mkdir
-        assert callable(mkdir)
+        assert isinstance(mkdir, FaultyOsCall)
         mkdir(d, 0o700)
         self.assertTrue(os.path.isdir(d))
         rmdir = self.fos.rmdir
-        assert callable(rmdir)
+        assert isinstance(rmdir, FaultyOsCall)
         rmdir(d)
         self.assertFalse(os.path.lexists(d))
         self.assertEqual(self.plan.calls, ["os.mkdir", "os.rmdir"])
@@ -247,16 +248,15 @@ class FaultyOsTest(unittest.TestCase):
         self.assertIs(self.fos.listdir, os.listdir)
         self.assertIs(self.fos.path, os.path)
         self.assertEqual(self.fos.sep, os.sep)
-        listdir = self.fos.listdir
-        assert callable(listdir)
-        self.assertEqual(listdir(self.tmp), [])
+        fn = os.listdir if self.fos.listdir is os.listdir else self.fail("not os.listdir")
+        self.assertEqual(fn(self.tmp), [])
         self.assertEqual(self.plan.calls, [])
 
     def test_a_fault_on_a_named_call_fails_it_with_no_effect(self) -> None:
         d = os.path.join(self.tmp, "d")
         self.plan.arm((FaultMode.FAIL, 1))
         mkdir = self.fos.mkdir
-        assert callable(mkdir)
+        assert isinstance(mkdir, FaultyOsCall)
         with self.assertRaises(OSError) as raised:
             mkdir(d)
         self.assertEqual(raised.exception.errno, errno.ENOSPC)
@@ -266,7 +266,7 @@ class FaultyOsTest(unittest.TestCase):
         d = os.path.join(self.tmp, "d")
         self.plan.arm((FaultMode.KILL, 1))
         mkdir = self.fos.mkdir
-        assert callable(mkdir)
+        assert isinstance(mkdir, FaultyOsCall)
         with self.assertRaises(Killed):
             mkdir(d)
         self.assertTrue(os.path.isdir(d))
@@ -287,7 +287,7 @@ class FaultyOsTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.plan.arm((mode, 1))
                 mkdir = fos.mkdir
-                assert callable(mkdir)
+                assert isinstance(mkdir, FaultyOsCall)
                 mkdir(d)  # no OSError: the call ran
                 self.assertTrue(os.path.isdir(d))
                 self.assertEqual(self.plan.calls, ["os.mkdir"])
@@ -298,7 +298,7 @@ class FaultyOsTest(unittest.TestCase):
         d = os.path.join(self.tmp, "d")
         self.plan.arm((FaultMode.KILL, 1))
         mkdir = fos.mkdir
-        assert callable(mkdir)
+        assert isinstance(mkdir, FaultyOsCall)
         with self.assertRaises(Killed):
             mkdir(d)
         self.assertTrue(os.path.isdir(d))
