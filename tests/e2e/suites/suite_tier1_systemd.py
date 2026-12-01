@@ -11335,6 +11335,11 @@ EOF
             {installer} install btrfs/units/journald.conf.d/10-cst-write-budget.conf >/dev/null
             [[ -f {journald_dest} ]]
             grep -qxF "SyncIntervalSec=15m" {journald_dest}
+            grep -qxF "RateLimitIntervalSec=60s" {journald_dest}
+            grep -qxF "RateLimitBurst=100" {journald_dest}
+            journal_cfg="$(systemd-analyze cat-config systemd/journald.conf)"
+            grep -qxF "RateLimitIntervalSec=60s" <<<"$journal_cfg"
+            grep -qxF "RateLimitBurst=100" <<<"$journal_cfg"
             grep -qF -- "--interval-s 15" /opt/cst-rw/btrfs/units/below.service.d/10-cst.conf
             grep -qxF "vm.dirty_expire_centisecs = 6000" /opt/cst-rw/btrfs/sysctl/90-btrfs-writeback.conf
             {installer} remove btrfs/units/journald.conf.d/10-cst-write-budget.conf >/dev/null

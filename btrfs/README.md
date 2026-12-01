@@ -528,9 +528,16 @@ value differs.
 
 `btrfs:core` also installs
 `/etc/systemd/journald.conf.d/10-cst-write-budget.conf` (`SyncIntervalSec=15m`,
-`SystemMaxUse=1G`, `MaxRetentionSec=1month`) and tries restarting
-`systemd-journald` so periodic non-critical journal fsyncs drop without losing
-crash logs or reboot persistence.
+`SystemMaxUse=1G`, `MaxRetentionSec=1month`, `RateLimitIntervalSec=60s`,
+`RateLimitBurst=100`) and tries restarting
+`systemd-journald` so periodic non-critical journal fsyncs drop and runaway
+per-unit log loops (for example Flatpak or daemon error floods) are capped
+without losing crash logs or reboot persistence. Because `systemd-journald`
+scales `RateLimitBurst=` by up to 6x on partitions with more than 64 GiB free,
+`100` over `60s` yields an effective ~600 messages/min per cgroup/unit without
+starving other services; any `.service` unit that legitimately needs a higher
+burst can override it with `LogRateLimitBurst=` in its own unit or drop-in, and
+`cst btrfs uninstall` removes the file.
 
 ### 4.7 Stall monitor (`btrfs-stall-monitord`, always on)
 

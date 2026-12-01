@@ -2221,6 +2221,12 @@ findmnt() {
         out = self._run_status_mounts("    *) ;;")
         self.assertIn(f"  journald write budget         ok ({dropin})\n", out)
 
+    def test_journald_write_budget_dropin_sets_rate_limit(self) -> None:
+        src = os.path.join(REPO, "btrfs", "units", "journald.conf.d", "10-cst-write-budget.conf")
+        text = Path(src).read_text(encoding="utf-8")
+        self.assertIn("RateLimitIntervalSec=60s\n", text)
+        self.assertIn("RateLimitBurst=100\n", text)
+
     def test_btrfs_setup_dispatches_compress_and_commit_help(self) -> None:
         for cmd, needle in (
             ("compress-force", "revert"),
