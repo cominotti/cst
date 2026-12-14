@@ -193,7 +193,7 @@ jobs:
       # The uv release and its archive SHA256 are pinned here; move both together
       # (the hash is in uv-x86_64-unknown-linux-gnu.tar.gz.sha256 of the release).
       - name: Setup uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: '0.12.0'
           checksum: 'eaf842262aa1c418d8ecc5605f02ee1ebfd369124fa48548e85f9481a47831a9'
